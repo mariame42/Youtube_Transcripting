@@ -1,0 +1,54 @@
+"""The contract every transcript source implements."""
+
+from __future__ import annotations
+
+import abc
+
+from ..config import Config
+from ..models import TextSource, Transcript, VideoMetadata
+
+
+class TranscriptSourceBase(abc.ABC):
+    """One tier of the fallback chain.
+
+    Implementations must respect the error contract from ``errors.py``:
+
+    * raise :class:`~youtube_summarizer.errors.SourceUnavailable` (or a
+      subclass) when this tier cannot deliver but another one might;
+    * raise :class:`~youtube_summarizer.errors.FatalVideoError` only when no
+      tier could ever succeed for this video;
+    * never return a ``Transcript`` that the caller would have to guess about.
+    """
+
+    #: Human-readable id used in logs and the attempt report.
+    name: str
+    #: Which of the three brief-mandated text sources this tier represents.
+    kind: TextSource
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+
+    @property
+    def available(self) -> bool:
+        """Whether this tier is enabled and has everything it needs to run.
+
+        A tier that returns ``False`` is reported as ``skipped`` rather than
+        ``failed``, which keeps "you forgot an API key" distinct from
+        "the provider rejected the request".
+        """
+        return True
+
+    @property
+    def unavailable_reason(self) -> str:
+        return "Not configured"
+
+    @abc.abstractmethod
+    def fetch(self, metadata: VideoMetadata, target_language: str) -> Transcript:
+        """Produce a transcript for ``metadata.video_id``.
+
+        ``target_language`` is the language the caller ultimately wants output
+        in. Sources should prefer a source-language transcript that matches it
+        when one exists, but must not translate here -- translation is a later,
+        separately reported stage.
+        """
+        raise NotImplementedError
