@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# Secrets. .env.example documents every variable and carries no values, so it
+# is the one .env* file that stays in the repository.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# Browser cookie jars, used to get past YouTube's bot gate. These authenticate
+# as a real account and must never be committed.
+cookies*.txt
+*.pem
+*.key
+
+# ---------------------------------------------------------------------------
+# Pipeline working data
+#
+# Media patterns are scoped to the directories the pipeline actually writes to.
+# A bare `*.flac` would also silently swallow any audio test fixture added
+# later, which is the kind of thing that costs an afternoon to notice.
+# ---------------------------------------------------------------------------
+.cache/
+.work/
+out/
+output/
+*.part
+*.ytdl
+
+# ---------------------------------------------------------------------------
+# Python / uv
+#
+# uv.lock IS committed on purpose: it is what `make sync` reproduces from.
+# ---------------------------------------------------------------------------
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Model weights, if HF_HOME is ever pointed inside the repo.
+models/
+
+# ---------------------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.log

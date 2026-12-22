@@ -1,0 +1,80 @@
+[project]
+name = "youtube-summarizer"
+version = "0.1.0"
+description = "YouTube transcript pipeline with an automatic three-tier fallback chain"
+readme = "README.md"
+requires-python = ">=3.11"
+
+# Core pipeline. Versions verified December 2026.
+dependencies = [
+    # Tier 1: YouTube caption tracks. 1.2.x is the current API (fetch()/list());
+    # 0.6.x still uses the removed get_transcript() classmethod.
+    "youtube-transcript-api==1.2.6",
+    # Tier 2 + hosted ASR backends.
+    "requests>=2.32,<3",
+    # Reads .env so API keys stay out of the repository.
+    "python-dotenv>=1.0,<2",
+    # Tier 3: audio acquisition.
+    "yt-dlp==2026.12.12",
+    # A static ffmpeg build for environments without root. The pipeline prefers
+    # a system ffmpeg and falls back to this wheel.
+    "imageio-ffmpeg>=0.5,<1",
+]
+
+[project.scripts]
+youtube-summarizer = "youtube_summarizer.cli:main"
+
+[project.optional-dependencies]
+arabic-display = [
+    "arabic-reshaper>=3.1.0",
+    "python-bidi>=0.6.12",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.14",
+]
+
+# Optional: speech recognition with no API key and no per-video cost.
+#   make install-asr
+#
+# Pulls in ctranslate2 (~29 MB) and downloads model weights on first use
+# (small ~0.5 GB). On CPU the `small` model runs at roughly real time.
+#
+# Audio is decoded by our own ffmpeg rather than faster-whisper's PyAV path
+# (see youtube_summarizer.audio.decode_pcm), so no `av` pin is needed here --
+# PyAV 19 dropped the `metadata_errors` argument faster-whisper 1.2 passes to
+# `av.open`, which breaks its built-in decoding entirely.
+local-asr = [
+    "faster-whisper>=1.2,<2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["youtube_summarizer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The suite is offline by design; conftest.py stubs the one call that would
+# otherwise reach the network.
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = [
+    # Long lines are left to the formatter's judgement in prose-heavy docstrings.
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests reach into private helpers on purpose to pin down the chunk arithmetic
+# and error mapping without going through the network.
+"tests/*" = ["SLF001"]
