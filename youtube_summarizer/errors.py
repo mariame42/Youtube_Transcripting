@@ -15,7 +15,15 @@ from __future__ import annotations
 
 
 class PipelineError(Exception):
-    """Base class for every error this package raises."""
+    """Base class for every error this package raises.
+
+    Carries ``attempts``: the fallback chain as it stood when the error was
+    raised. Without it a fatal verdict arrives with no record of which tiers
+    ran, which is exactly the information a test report needs.
+    """
+
+    #: Populated by the pipeline on the way out; empty when raised standalone.
+    attempts: list = []
 
 
 # --------------------------------------------------------------------------- #
@@ -116,6 +124,30 @@ class TranscriptionFailed(SourceUnavailable):
 # --------------------------------------------------------------------------- #
 
 
+class NetworkUnavailable(PipelineError):
+    """The network itself is unreachable.
+
+    Deliberately *not* a :class:`SourceUnavailable`: with no network, every
+    remaining tier will fail in milliseconds for the same reason, and the run
+    would end as ``all_sources_failed`` -- which reads identically to "this
+    video has no transcript anywhere". A test report built from that cannot
+    tell an outage from a finding, so this aborts the chain and says so.
+    """
+
+    code = "network_unavailable"
+
+
+class SummarizationFailed(PipelineError):
+    """The summary stage could not produce usable output.
+
+    Separate from the transcript errors on purpose: the transcript is the
+    deliverable the brief treats as mandatory, so a summary failure should
+    degrade the run to transcript-only rather than discard work already paid for.
+    """
+
+    code = "summarization_failed"
+
+
 class ConfigurationError(PipelineError):
     """A source was asked to run without the credentials or settings it needs."""
 
@@ -126,6 +158,41 @@ class DependencyMissing(ConfigurationError):
     """A required external binary or optional package is not installed."""
 
     code = "dependency_missing"
+
+
+class YouTubeBlocked(PipelineError):
+    """Every tier that talks to YouTube directly was refused by the bot gate.
+
+    Distinct from :class:`AllSourcesFailed`, which means "no source has a
+    transcript for this video". This means "this host cannot currently reach
+    YouTube at all", which says nothing about the video and has a completely
+    different remedy -- so reporting it as ``all_sources_failed`` would send
+    the reader looking for a problem with the video.
+    """
+
+    code = "youtube_blocked"
+
+    REMEDIES = (
+        "Fixes, cheapest first:\n"
+        "  1. Set SUPADATA_API_KEY (free tier) so tier 2 can fetch captions "
+        "through a provider that is not blocked.\n"
+        "  2. Change egress IP -- a phone hotspot is enough to confirm the "
+        "block is IP-level.\n"
+        "  3. Set WEBSHARE_PROXY_USERNAME/PASSWORD (residential) to restore "
+        "direct access, which is the only option that also fixes tier 1.\n"
+        "Note: cookies do not help tier 1 -- youtube-transcript-api has cookie "
+        "auth disabled in its own source."
+    )
+
+    def __init__(self, video_id: str, attempts: list) -> None:
+        self.video_id = video_id
+        self.attempts = attempts
+        blocked = [a.source for a in attempts if a.error_code == "blocked_by_youtube"]
+        super().__init__(
+            f"YouTube is blocking this host, so no tier that contacts it directly "
+            f"could run ({', '.join(blocked) or 'all direct tiers'}). This is an "
+            f"IP problem, not a problem with video {video_id}.\n\n{self.REMEDIES}"
+        )
 
 
 class AllSourcesFailed(PipelineError):

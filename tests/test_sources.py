@@ -207,3 +207,27 @@ class TestSpeechlessIsFatalNotRecoverable:
 
         assert issubclass(NoSpeechDetected, FatalVideoError)
         assert not issubclass(NoSpeechDetected, SourceUnavailable)
+
+
+class TestSupadataProvenance:
+    """Supadata reports no manual/auto distinction, so we must not invent one."""
+
+    def test_native_mode_reports_unknown_provenance(self) -> None:
+        from youtube_summarizer.models import Segment, TextSource, Transcript
+
+        t = Transcript(
+            video_id="abc12345678",
+            segments=[Segment(start=0.0, duration=1.0, text="x")],
+            language="ar",
+            source=TextSource.THIRD_PARTY_API,
+            provider="supadata:native",
+            is_generated=None,
+        )
+        assert t.as_dict(include_segments=False)["provenance"] == "unknown"
+
+    def test_cli_says_so_rather_than_claiming_manual_captions(self) -> None:
+        from youtube_summarizer.cli import _provenance
+
+        assert _provenance(None) == " (provenance not reported by this provider)"
+        assert _provenance(True) == " (auto-generated)"
+        assert _provenance(False) == " (manual captions)"

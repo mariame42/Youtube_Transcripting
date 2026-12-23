@@ -25,6 +25,7 @@ import math
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -71,6 +72,19 @@ def resolve_ffmpeg(config: AudioConfig) -> str:
 
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
+#: Reading a container header should take well under a second.
+_PROBE_TIMEOUT_S = 30.0
+
+
+def _transcode_timeout(audio_seconds: float) -> float:
+    """Wall-clock ceiling for an ffmpeg transcode of ``audio_seconds`` of audio.
+
+    ffmpeg decodes far faster than real time, so a generous multiple of the
+    clip length still catches a genuinely wedged process while never firing on
+    slow-but-working hardware.
+    """
+    return max(120.0, audio_seconds * 2.0)
+
 
 def probe_duration(path: Path, ffmpeg: str) -> float | None:
     """Read a media file's duration using ffmpeg itself.
@@ -78,12 +92,19 @@ def probe_duration(path: Path, ffmpeg: str) -> float | None:
     Deliberately avoids ffprobe: the ``imageio-ffmpeg`` wheel ships ffmpeg only,
     so depending on ffprobe would break the no-root install path.
     """
-    result = subprocess.run(
-        [ffmpeg, "-hide_banner", "-i", str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            # Reading a container header is a seconds-scale operation; anything
+            # longer means ffmpeg is wedged, not working.
+            timeout=_PROBE_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("ffmpeg timed out probing the duration of %s", path.name)
+        return None
     # `ffmpeg -i` with no output file always exits non-zero; the duration is in
     # the banner it prints to stderr on the way out.
     match = _DURATION.search(result.stderr)
@@ -96,6 +117,32 @@ def probe_duration(path: Path, ffmpeg: str) -> float | None:
 # --------------------------------------------------------------------------- #
 # Download
 # --------------------------------------------------------------------------- #
+
+
+class DownloadTimeout(AudioAcquisitionFailed):
+    """The audio download exceeded ``AUDIO_DOWNLOAD_TIMEOUT_S``.
+
+    Recoverable rather than fatal: it describes the network, not the video.
+    """
+
+    code = "download_timeout"
+
+
+def _deadline_hook(budget_s: float, video_id: str):
+    """A yt-dlp progress hook that aborts once ``budget_s`` has elapsed."""
+    deadline = time.monotonic() + budget_s
+
+    def hook(status: dict) -> None:
+        if status.get("status") == "finished":
+            return
+        if time.monotonic() > deadline:
+            raise DownloadTimeout(
+                f"Audio download for {video_id} exceeded {budget_s:.0f}s and was "
+                f"abandoned. Raise AUDIO_DOWNLOAD_TIMEOUT_S if this is expected "
+                f"for very long videos on a slow connection."
+            )
+
+    return hook
 
 
 @dataclass
@@ -158,10 +205,19 @@ def download_audio(video_id: str, work_dir: Path, config: AudioConfig) -> AudioF
     if config.cookies_from_browser:
         options["cookiesfrombrowser"] = (config.cookies_from_browser,)
 
-    logger.info("Downloading audio for %s", video_id)
+    # yt-dlp has no wall-clock ceiling of its own: `socket_timeout` only bounds
+    # individual reads, so a stream that keeps trickling bytes can stall a run
+    # indefinitely. A progress hook is the one place yt-dlp hands control back
+    # mid-download, so the budget is enforced from there.
+    options["socket_timeout"] = min(30.0, config.download_timeout_s)
+    options["progress_hooks"] = [_deadline_hook(config.download_timeout_s, video_id)]
+
+    logger.info("Downloading audio for %s (budget %.0fs)", video_id, config.download_timeout_s)
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+    except DownloadTimeout:
+        raise
     except Exception as exc:
         classified = classify_unavailability(str(exc))
         if classified is not None:
@@ -218,25 +274,30 @@ def decode_pcm(path: Path, config: AudioConfig):
     import numpy as np
 
     ffmpeg = resolve_ffmpeg(config)
-    result = subprocess.run(
-        [
-            ffmpeg,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(path),
-            "-f",
-            "f32le",  # raw 32-bit float samples, which is what the model wants
-            "-ac",
-            "1",
-            "-ar",
-            str(config.sample_rate),
-            "-",
-        ],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(path),
+                "-f",
+                "f32le",  # raw 32-bit float samples, which is what the model wants
+                "-ac",
+                "1",
+                "-ar",
+                str(config.sample_rate),
+                "-",
+            ],
+            capture_output=True,
+            check=False,
+            # Runs once per chunk, so a wedged decode here stalls the whole video.
+            timeout=_transcode_timeout(probe_duration(path, ffmpeg) or config.chunk_seconds),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AudioAcquisitionFailed(f"ffmpeg timed out decoding {path.name}") from exc
     if result.returncode != 0:
         raise AudioAcquisitionFailed(
             f"ffmpeg could not decode {path.name}: {result.stderr.decode(errors='replace')[:300]}"
@@ -368,7 +429,18 @@ def split_audio(audio: AudioFile, work_dir: Path, config: AudioConfig) -> list[A
             str(config.sample_rate),
             str(out_path),
         ]
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_transcode_timeout(length),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise AudioAcquisitionFailed(
+                f"ffmpeg timed out cutting chunk {index} after {_transcode_timeout(length):.0f}s"
+            ) from exc
         if result.returncode != 0 or not out_path.exists():
             raise AudioAcquisitionFailed(
                 f"ffmpeg failed to cut chunk {index}: {result.stderr.strip()[:300]}"

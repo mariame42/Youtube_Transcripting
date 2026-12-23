@@ -92,6 +92,21 @@ class TestClassifyUnavailability:
         assert isinstance(error, BlockedByYouTube)
         assert not isinstance(error, VideoPrivate)
 
+    @pytest.mark.parametrize("apostrophe", ["'", "\u2019", "\u2018", "\u02bc", "\u00b4"])
+    def test_bot_gate_matches_whatever_apostrophe_youtube_uses(self, apostrophe: str) -> None:
+        """YouTube emits U+2019, not U+0027. Matching only the latter silently
+        misclassified every yt-dlp bot-gate as a generic download failure."""
+        error = classify_unavailability(
+            f"ERROR: [youtube] abc: Sign in to confirm you{apostrophe}re not a bot."
+        )
+        assert isinstance(error, BlockedByYouTube)
+
+    def test_private_video_matches_with_a_curly_apostrophe(self) -> None:
+        error = classify_unavailability(
+            "Private video. Sign in if you\u2019ve been granted access to this video"
+        )
+        assert isinstance(error, VideoPrivate)
+
     def test_unknown_message_stays_unknown(self) -> None:
         assert classify_unavailability("HTTP Error 500") is None
         assert classify_unavailability(None) is None

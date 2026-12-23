@@ -141,6 +141,16 @@ _BOT_GATE = re.compile(
 )
 
 
+#: YouTube and yt-dlp render apostrophes as U+2019 ("you\u2019re not a bot"), while
+#: hand-written patterns use U+0027. Normalising before matching avoids a whole
+#: class of silently-unmatched messages.
+_APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'", "`": "'", "\u00b4": "'"})
+
+
+def _normalise(message: str) -> str:
+    return message.translate(_APOSTROPHES)
+
+
 def classify_unavailability(message: str | None) -> Exception | None:
     """Map a YouTube/yt-dlp status message onto a typed error, if it is one.
 
@@ -149,6 +159,7 @@ def classify_unavailability(message: str | None) -> Exception | None:
     """
     if not message:
         return None
+    message = _normalise(message)
     if _BOT_GATE.search(message):
         return BlockedByYouTube(
             "YouTube answered the bot check instead of the video data. "

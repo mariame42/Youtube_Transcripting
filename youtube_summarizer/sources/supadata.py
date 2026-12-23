@@ -48,6 +48,8 @@ _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 class SupadataSource(TranscriptSourceBase):
     name = "supadata"
     kind = TextSource.THIRD_PARTY_API
+    #: The whole point of this tier: the provider reaches YouTube, we do not.
+    reaches_youtube_directly = False
 
     @property
     def available(self) -> bool:
@@ -101,7 +103,12 @@ class SupadataSource(TranscriptSourceBase):
             raise NoSpeechDetected("No speech was detected in this video.")
 
         language = payload.get("lang") or target_language
-        generated = cfg.mode == "generate"
+        # Supadata's response carries no manual/auto distinction for existing
+        # caption tracks, so only `generate` mode lets us state provenance --
+        # there we know their own ASR produced it. `native` is genuinely
+        # unknown, and reporting False would assert human-written captions we
+        # never verified.
+        generated: bool | None = True if cfg.mode == "generate" else None
         audio_seconds = metadata.duration_s or max(s.end for s in segments)
 
         logger.info(
@@ -117,7 +124,7 @@ class SupadataSource(TranscriptSourceBase):
             source=self.kind,
             provider=f"supadata:{cfg.mode}",
             is_generated=generated,
-            cost_usd=supadata_cost_usd(audio_seconds, generated=generated, plan=cfg.plan),
+            cost_usd=supadata_cost_usd(audio_seconds, generated=bool(generated), plan=cfg.plan),
             billed_audio_s=audio_seconds if generated else 0.0,
         )
 

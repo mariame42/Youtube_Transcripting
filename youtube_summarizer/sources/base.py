@@ -24,6 +24,11 @@ class TranscriptSourceBase(abc.ABC):
     name: str
     #: Which of the three brief-mandated text sources this tier represents.
     kind: TextSource
+    #: Whether this tier contacts YouTube from this host. When one such tier is
+    #: bot-gated, the rest are too, so the chain skips them instead of making
+    #: identical refused requests -- which also stops feeding the retry loop
+    #: that deepens the block in the first place.
+    reaches_youtube_directly: bool = True
 
     def __init__(self, config: Config) -> None:
         self.config = config
