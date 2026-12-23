@@ -58,6 +58,13 @@ class CaptionsConfig:
     """Tier 1: YouTube's own caption tracks via ``youtube-transcript-api``."""
 
     enabled: bool = True
+    #: Tier 1b: the same caption track via yt-dlp. A second, independently
+    #: maintained client, with cookie and player_client levers that
+    #: youtube-transcript-api does not expose.
+    enabled_ytdlp: bool = True
+    #: Optional InnerTube client for the yt-dlp caption fetch (tv, ios, mweb...).
+    #: Empty means yt-dlp's own default rotation.
+    ytdlp_player_client: str | None = None
     #: Residential proxy. Required on datacenter IPs, where YouTube answers the
     #: bot check instead of the caption track -- see README "Known limitations".
     proxy_http_url: str | None = None
@@ -72,6 +79,8 @@ class CaptionsConfig:
     def from_env(cls) -> CaptionsConfig:
         return cls(
             enabled=_env_bool("ENABLE_YOUTUBE_CAPTIONS", True),
+            enabled_ytdlp=_env_bool("ENABLE_YTDLP_CAPTIONS", True),
+            ytdlp_player_client=_env_str("YTDLP_PLAYER_CLIENT"),
             proxy_http_url=_env_str("YT_PROXY_HTTP_URL"),
             proxy_https_url=_env_str("YT_PROXY_HTTPS_URL"),
             webshare_username=_env_str("WEBSHARE_PROXY_USERNAME"),
@@ -230,6 +239,76 @@ def _split(raw: str | None) -> list[str]:
 
 
 @dataclass
+class SummaryConfig:
+    """Hour 5: summary, key points, Q&A and translation, in one model call.
+
+    Model choice is deliberately a config value. Published Arabic benchmarks put
+    Gemini ahead on Modern Standard Arabic and Qwen ahead on dialects, and our
+    own test set is dialectal -- so the right model is an empirical question to
+    settle with `make compare`, not a decision to hard-code.
+
+    Rates per million tokens (in/out), verified against OpenRouter Dec 2026:
+      qwen/qwen4-35b-a3b                  $0.02 / $0.15   1M ctx
+      deepseek/deepseek-v4.1-flash-1214   $0.02 / $0.10   1M ctx
+      google/gemini-2.5-flash-lite        $0.10 / $0.40   1M ctx
+      google/gemini-3.5-flash-lite        $0.30 / $2.50   1M ctx
+    At ~25k input tokens for a 90 minute Arabic video, the default costs about
+    $0.0007 per video.
+    """
+
+    enabled: bool = True
+    provider: str = "openrouter"
+    api_key: str | None = None
+    base_url: str = "https://openrouter.ai/api/v1"
+    #: Preference order, not a load balancer -- later entries are for when the
+    #: first is rate-limited or down.
+    models: list[str] = field(
+        default_factory=lambda: [
+            "qwen/qwen4-35b-a3b",
+            "deepseek/deepseek-v4.1-flash-1214",
+            "google/gemini-2.5-flash-lite",
+        ]
+    )
+    #: Low but not zero: summarisation wants consistency, and some providers
+    #: reject exactly 0.
+    temperature: float = 0.2
+    max_output_tokens: int = 4000
+    #: Guard against pathological input, not routine chunking -- every default
+    #: model has a 1M context window, and a 90 minute Arabic video is ~59k
+    #: characters. None disables the guard.
+    max_transcript_chars: int | None = 400_000
+    request_timeout_s: float = 180.0
+    max_retries: int = 2
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
+
+    @classmethod
+    def from_env(cls) -> SummaryConfig:
+        defaults = cls()
+        models = _split(_env_str("SUMMARY_MODELS"))
+        raw_cap = _env_str("SUMMARY_MAX_TRANSCRIPT_CHARS")
+        return cls(
+            enabled=_env_bool("ENABLE_SUMMARY", True),
+            provider=_env_str("SUMMARY_PROVIDER", defaults.provider) or defaults.provider,
+            api_key=_env_str("OPENROUTER_API_KEY"),
+            base_url=_env_str("OPENROUTER_BASE_URL", defaults.base_url) or defaults.base_url,
+            models=models or defaults.models,
+            temperature=_env_float("SUMMARY_TEMPERATURE", defaults.temperature),
+            max_output_tokens=_env_int("SUMMARY_MAX_OUTPUT_TOKENS", defaults.max_output_tokens),
+            max_transcript_chars=(
+                None
+                if raw_cap and raw_cap.lower() in {"none", "0"}
+                else _env_int("SUMMARY_MAX_TRANSCRIPT_CHARS", defaults.max_transcript_chars or 0)
+                or defaults.max_transcript_chars
+            ),
+            request_timeout_s=_env_float("SUMMARY_REQUEST_TIMEOUT_S", defaults.request_timeout_s),
+            max_retries=_env_int("SUMMARY_MAX_RETRIES", defaults.max_retries),
+        )
+
+
+@dataclass
 class Config:
     """Top-level configuration object passed through the whole pipeline."""
 
@@ -237,6 +316,7 @@ class Config:
     supadata: SupadataConfig = field(default_factory=SupadataConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
+    summary: SummaryConfig = field(default_factory=SummaryConfig)
 
     #: Below this fraction of real speech (after stripping [Music] and friends)
     #: a transcript is treated as speechless rather than summarised.
@@ -259,6 +339,7 @@ class Config:
             supadata=SupadataConfig.from_env(),
             audio=AudioConfig.from_env(),
             asr=ASRConfig.from_env(),
+            summary=SummaryConfig.from_env(),
             min_speech_ratio=_env_float("MIN_SPEECH_RATIO", 0.35),
             min_speech_chars=_env_int("MIN_SPEECH_CHARS", 120),
             default_language=_env_str("DEFAULT_OUTPUT_LANGUAGE", "en") or "en",
@@ -271,6 +352,7 @@ class Config:
         return {
             "youtube_captions": {
                 "enabled": self.captions.enabled,
+                "ytdlp_fallback": self.captions.enabled_ytdlp,
                 "proxy": bool(self.captions.webshare_username or self.captions.proxy_https_url),
             },
             "third_party_api": {
@@ -285,6 +367,12 @@ class Config:
                 "groq_key": bool(self.asr.groq_api_key),
                 "elevenlabs_key": bool(self.asr.elevenlabs_api_key),
             },
+            "summary": {
+                "enabled": self.summary.enabled,
+                "configured": self.summary.configured,
+                "provider": self.summary.provider,
+                "models": self.summary.models,
+            },
         }
 
 
@@ -294,5 +382,6 @@ __all__ = [
     "SupadataConfig",
     "AudioConfig",
     "ASRConfig",
+    "SummaryConfig",
     "PROJECT_ROOT",
 ]

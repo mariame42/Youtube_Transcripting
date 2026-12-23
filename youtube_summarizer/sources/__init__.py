@@ -21,10 +21,12 @@ from .base import TranscriptSourceBase
 from .speech_recognition import SpeechRecognitionSource
 from .supadata import SupadataSource
 from .youtube_captions import YouTubeCaptionsSource
+from .ytdlp_captions import YtDlpCaptionsSource
 
 #: Chain order. The pipeline walks this list top to bottom.
 DEFAULT_CHAIN: list[type[TranscriptSourceBase]] = [
     YouTubeCaptionsSource,
+    YtDlpCaptionsSource,
     SupadataSource,
     SpeechRecognitionSource,
 ]
@@ -43,6 +45,7 @@ def build_chain(config: Config) -> list[TranscriptSourceBase]:
 __all__ = [
     "TranscriptSourceBase",
     "YouTubeCaptionsSource",
+    "YtDlpCaptionsSource",
     "SupadataSource",
     "SpeechRecognitionSource",
     "DEFAULT_CHAIN",
