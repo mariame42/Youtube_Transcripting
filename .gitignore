@@ -22,9 +22,16 @@ cookies*.txt
 .cache/
 .work/
 out/
-output/
 *.part
 *.ytdl
+
+# `output/*` rather than `output/`: git does not descend into an excluded
+# directory, so a negation inside one can never re-include anything. Excluding
+# the contents instead lets comparison.md through -- it is a required
+# deliverable ("test results, including processing time, cost and identified
+# limitations") while the raw per-video JSON beside it stays ignored.
+output/*
+!output/comparison.md
 
 # ---------------------------------------------------------------------------
 # Python / uv

@@ -1,36 +1,94 @@
 # YouTube Video Summary Pipeline
 
 Technical assignment for X14 Media. Paste a YouTube URL, get a timestamped
-transcript, a translation and a short AI summary, in English or Arabic.
+transcript, a translation, and a short summary with key points and Q&A, in
+English or Arabic.
 
-**Status: the transcript pipeline (hours 2-4) is built.** Summary and
-translation (hour 5) and caching (hour 6) are not yet implemented -- see
-[Not built yet](#not-built-yet). Progress against the plan is in
+**Status: hours 2-6 are built** -- the fallback chain, long-video handling,
+error handling, summary, translation and caching. Remaining: the architecture
+document and the full test matrix. Progress against the plan is in
 [docs/plan.md](docs/plan.md).
+
+Setup, commands and configuration are in **[DEVELOPER.md](DEVELOPER.md)**.
 
 ---
 
-## What works today
+## How a request flows
 
-A YouTube URL resolves to a timestamped transcript through a three-tier
-fallback chain that switches automatically, reporting the source, elapsed time
-and estimated cost of every run.
+```
+         URL + language (en|ar)
+                   |
+         +---------v---------+
+         |   cache by video  |--- hit ---> return in ~0.2s, $0
+         +---------+---------+
+                   | miss
+    ===============v=================  FALLBACK CHAIN
+     1   YouTube captions             ~2s     $0
+         |  (youtube-transcript-api)
+         v  blocked or absent
+     1b  YouTube captions via yt-dlp  ~2s     $0
+         |  (cookies + proxy capable)
+         v  blocked or absent
+     2   Third-party API (Supadata)   ~3s     $0.006
+         |  reaches YouTube for us
+         v  no captions exist
+     3   Speech recognition           minutes $0.04-0.20/hr
+            download -> 16kHz mono -> chunk -> ASR -> stitch
+    ================v================
+                    |  transcript + timestamps
+         +----------v----------+
+         |  speech check       |--- no real speech ---> no_speech, STOP
+         +----------+----------+      (no summary generated)
+                    |
+         +----------v----------+
+         |  summary stage      |  one model call:
+         |  (OpenRouter)       |  summary + key points + Q&A + translation
+         +----------+----------+
+                    |
+         +----------v----------+
+         |  citation check     |  every timestamp verified against the
+         +----------+----------+  transcript; unverifiable ones removed
+                    |
+                    v
+      transcript + summary + source + time + cost
+```
+
+Two rules shape the whole thing:
+
+1. **A recoverable failure advances; a fatal one stops.** "No captions here" is
+   recoverable. "This video is private" is fatal, and trying speech recognition
+   on it would waste minutes to learn what tier 1 already knew.
+2. **Nothing is asserted without a source.** A transcript with no real speech
+   never reaches the summary stage, and every claim in a summary carries a
+   timestamp that is checked against the transcript in code.
+
+## What a run looks like
 
 ```bash
-make run URL=https://youtu.be/VIDEO_ID OUT_LANG=en
+make summarize URL=https://youtu.be/VIDEO_ID OUT_LANG=ar
 ```
 
 ```
-Video       2-Hour Stanford AI Lecture
-Source      existing_captions via youtube-transcript-api
-Language    en (auto-generated)
-Segments    2764 covering 104.3 min
-Time        2.32 s
-Cost        $0.00000
+Source      third_party_transcript_api via supadata:native
+Language    ar (provenance not reported by this provider)
+Segments    1724 covering 87.6 min
+Time        4.22 s
+Cost        $0.00567
 
 Fallback chain
-  [OK  ] youtube_captions       2.31s  2764 segments in en
+  [fail] youtube_captions       1.07s  YouTube is blocking caption requests from this IP
+  [skip] ytdlp_captions         0.00s  Skipped: this tier would be refused the same way
+  [OK  ] supadata               3.14s  1724 segments in ar
+
+Summary
+  model       openrouter:qwen/qwen4-35b-a3b
+  cost        $0.00169  (34,709 in / 4,616 out, 83.0s)
+  citations   100% verified against the transcript
 ```
+
+That output is from a real run, with tier 1 genuinely blocked. It is the
+mandatory "fallback mechanisms that switch automatically" requirement shown
+working rather than asserted.
 
 ## The fallback chain
 
@@ -40,8 +98,9 @@ nothing in quality.
 
 | # | Tier | Latency | Cost / video | Why it exists | Fails when |
 |---|------|---------|--------------|---------------|------------|
-| 1 | YouTube caption track | ~1-3 s | $0 | Free and instant when it works | No captions, or our IP is bot-gated |
-| 2 | Third-party transcript API | ~2-30 s | ~$0.006 | Reaches captions from a server IP, which tier 1 cannot | No caption track exists at all |
+| 1 | YouTube captions | ~2 s | $0 | Free and instant when it works | No captions, or our IP is bot-gated |
+| 1b | Same captions via yt-dlp | ~2 s | $0 | Supports cookies, proxies and client selection, which tier 1's library does not | Same, but fails independently |
+| 2 | Third-party transcript API | ~3 s | ~$0.006 | Reaches captions from a server IP, which tiers 1 and 1b cannot | No caption track exists at all |
 | 3 | Speech recognition | minutes | $0.04-0.20 / audio-hour | The only tier that works with no captions anywhere | Audio cannot be downloaded |
 
 **Why tier 2 is not redundant.** Tier 1 fails for an infrastructure reason, not
@@ -195,166 +254,99 @@ provider ~$0.006 to reach a caption track is both cheaper and far less fragile
 than maintaining a download workaround. The terms-of-service implications are
 covered in the architecture document (hours 8-9).
 
-## Setup
+## Summary, key points and Q&A
 
-Managed with [uv](https://docs.astral.sh/uv/), which handles the Python
-toolchain and the virtualenv together -- there is no system Python to match and
-nothing to activate. Install it once:
+One model call produces the summary, the key points, the Q&A **and** the
+translation. Splitting them would re-send the transcript and pay input tokens
+twice for no quality gain. Roughly **$0.0017** for a 90-minute Arabic video.
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+The prompt ([`summarize/prompts.py`](youtube_summarizer/summarize/prompts.py))
+is built around four rules, each answering a specific failure:
 
-Then:
+- **Every claim carries a timestamp.** *"If you cannot point to where the
+  transcript says something, you may not write it."*
+- **"Not covered" is an allowed answer.** Without that escape hatch, a model
+  asked for 6 key points from a thin transcript manufactures 6.
+- **The Q&A audience is specified.** Left to itself, a model writes
+  comprehension-quiz trivia ("What does the speaker mention at 5:00?"), which no
+  real viewer asks. The prompt names the actual audience and bans that register.
+- **Output language is independent of transcript language** -- this is where
+  translation happens.
 
-```bash
-make install
-```
+### Citations are verified in code, not just requested
 
-That creates `.venv`, installs from `uv.lock`, and copies `.env.example` to
-`.env` if you do not have one. `make` on its own lists every target.
+The prompt asks the model not to invent timestamps. Measured on a 1,724-segment
+Arabic transcript, it mostly complies -- but 2 of 17 answer citations were off
+by one to two seconds (`26:21` where the transcript says `26:19`). The content
+was real; the citation had drifted.
 
-The pipeline runs with **no credentials at all**: tier 1 needs none, and tier 3
-can fall back to local inference. Keys widen the chain rather than enable it.
-Check what is live:
+So [`grounding.py`](youtube_summarizer/summarize/grounding.py) checks every one.
+Within 5 seconds it snaps to the real segment; beyond that the citation is
+removed and counted, and the run reports what fraction verified. A key point
+that loses its timestamp is dropped entirely -- a claim about a moment is
+unsourced without the moment.
 
-```bash
-make check
-```
+Unprompted, the model also reports transcript defects rather than papering over
+them: *"the figure given for that group is garbled in the recording and cannot
+be relied on"*, *"an unexplained jump from 1:11 to 2:51"*.
 
-To run speech recognition locally, with no API key and no per-video cost:
+## Caching
 
-```bash
-make install-asr
-```
+Keyed by video id, so a repeat request returns in **~0.2 s at $0** instead of
+re-fetching. The design question was not storage but *what is safe to cache*:
 
-`pyproject.toml` is the single source of truth for dependencies and `uv.lock`
-pins the resolution, so `make sync` reproduces an identical environment. Python
-3.11 or newer is required (yt-dlp dropped 3.10); `.python-version` pins 3.13 for
-development.
+> A fact about the **video** may be cached. A fact about our **infrastructure**
+> may not.
 
-`ffmpeg` is needed for tier 3 only. The pipeline prefers a system install
-(`sudo apt install ffmpeg`) and falls back to the `imageio-ffmpeg` wheel, which
-ships a static build and needs no root.
+`no_speech` is durable -- the audio will not grow speech later. But
+`youtube_blocked` and `network_unavailable` describe this host right now, and
+caching those would turn a transient outage into a permanent wrong answer for
+that video. Successes live 30 days; fatal verdicts only 1 day, because they
+reverse (a private video can be made public, a live stream ends).
 
-### Keys
-
-All credentials come from the environment; `.env` is gitignored and
-`.env.example` documents every variable without carrying a value. No key is
-required to run the pipeline.
-
-| Variable | Tier | Free tier |
-|---|---|---|
-| `SUPADATA_API_KEY` | 2 | 100 credits/month |
-| `GROQ_API_KEY` | 3 | yes, rate-limited |
-| `ELEVENLABS_API_KEY` | 3 | 4 h 30 min/month |
-| `WEBSHARE_PROXY_USERNAME` / `_PASSWORD` | 1 | no (paid residential) |
-
-## Usage
-
-Through make:
-
-```bash
-make run URL=https://youtu.be/VIDEO_ID
-make run URL=https://youtu.be/VIDEO_ID OUT_LANG=ar
-make json URL=https://youtu.be/VIDEO_ID OUT_LANG=ar   # -> out/transcript-ar.json
-```
-
-(The variable is `OUT_LANG`, not `LANG`: the latter is a locale variable make
-inherits from the environment, and using it would both ignore the default and
-export a bogus locale to the child process.)
-
-Or the CLI directly, for the flags make does not wrap:
-
-```bash
-uv run youtube-summarizer "URL"                       # human-readable report
-uv run youtube-summarizer "URL" --no-segments         # provenance, time, cost only
-uv run youtube-summarizer "URL" -vv                   # -v progress, -vv debug
-```
-
-Exit codes: `0` success, `2` the video can never be transcribed, `3` no source
-succeeded, `4` usage error.
-
-As a library:
-
-```python
-from youtube_summarizer import fetch_transcript
-
-result = fetch_transcript("https://youtu.be/VIDEO_ID", "en")
-print(result.transcript.source.value, result.cost_usd, result.elapsed_s)
-for segment in result.transcript.segments:
-    print(f"[{segment.timestamp}] {segment.text}")
-```
-
-## Tests
-
-```bash
-make test
-```
-
-140 tests, no network access: the metadata probe is stubbed globally in
-`tests/conftest.py` and the chain is exercised with fake sources. They cover
-URL parsing, the fatal/recoverable split, chunk tiling, overlap stitching,
-caption track selection, millisecond-to-second conversion, and the
-speechless-video guard.
-
-The six-video functional test matrix the brief requires (Arabic and English,
-with and without captions, one over 60 minutes) is hour 7 and not yet recorded.
-What has been run end-to-end so far:
-
-| Video | Length | Tier | Result |
-|---|---|---|---|
-| `dQw4w9WgXcQ` (English, manual captions) | 3.5 min | 1 | 61 segments, 1.6 s, $0 |
-| `zUwU8PlIyH4` (Arabic, auto captions) | 106.1 min | 1 | 2,017 segments, 2.0 s, $0 |
-| `wsXkiX87KnM` (English, auto captions) | 104.3 min | 1 | 2,764 segments, 2.3 s, $0 |
-| `aaaaaaaaaaa` (invalid id) | - | 1 | fatal `video_removed`, chain stopped, exit 2 |
-| `jNQXAC9IVRw`, captions disabled | 19 s | 3 | download -> FLAC -> local Whisper, 2 segments, 10.1 s |
-| `dQw4w9WgXcQ`, captions disabled | 3.5 min | 3 | 4 chunks stitched, continuous 0:34-3:23 timeline |
-| all tiers disabled | - | - | `all_sources_failed` with per-tier reasons, exit 3 |
-
-The Arabic result answers an open question from the YouSumm research: an Arabic
-video with Arabic captions works here, in Arabic, where YouSumm returned
-"not available".
-
-Tier 3 was verified by disabling tiers 1 and 2 to force it. The multi-chunk run
-is the one that matters: timestamps run continuously across all three chunk
-seams with no duplicated lines, and the instrumental break shows up as a gap
-rather than invented text. Tier 2 has not been exercised against the live
-service -- there is no API key.
+Summary entries are keyed by model **and** prompt fingerprint. Without the
+prompt in the key, editing the prompt would silently keep serving summaries
+generated by the old instructions.
 
 ## Layout
 
 ```
-Makefile           every task: install, test, lint, run
-pyproject.toml     dependencies (uv-managed); uv.lock pins the resolution
+README.md          what it does and why
+DEVELOPER.md       how to run it: commands, configuration, extending it
+Makefile           everyday tasks
 youtube_summarizer/
   pipeline.py      the fallback chain: ordering, fatal/recoverable, reporting
-  config.py        environment-driven config; no secrets in the repo
+  cache.py         cache by video id; what is and is not safe to remember
   errors.py        the error taxonomy the chain branches on
-  models.py        Segment, Transcript, SourceAttempt, non-speech filtering
+  models.py        Segment, Transcript, Summary, non-speech filtering
+  config.py        environment-driven config; no secrets in the repo
   pricing.py       per-provider rate card, cited
-  youtube.py       URL parsing and availability probing
+  youtube.py       URL parsing, availability and bot-gate classification
   audio.py         download, normalisation, chunk planning
+  store.py         read a saved run back, so summarising is separable
+  display.py       Arabic shaping, for terminals only -- never for stored data
   cli.py           command-line entry point
-  sources/         one module per tier, behind a common interface
-  asr/             one module per ASR backend, behind a common interface
-tests/             140 offline tests
+  sources/         one module per tier (1, 1b, 2, 3)
+  asr/             one module per speech-recognition backend
+  summarize/       prompts.py, grounding.py, one module per provider
+tests/             295 offline tests, no network
 docs/              research notes, plan, assignment brief
+scripts/           the YouSumm comparison harness
 ```
 
-Adding a transcript provider means writing one module in `sources/` and adding
-it to `DEFAULT_CHAIN`. Adding an ASR provider means one module in `asr/` and one
-registry entry. Neither touches the chain logic.
+Each pluggable layer sits behind an interface, so adding a provider is a new
+module plus a registry entry, never a change to the chain logic -- see
+[DEVELOPER.md](DEVELOPER.md#extending-it).
 
-## Not built yet
+## Known limitations
 
-- **Summary and translation (hour 5).** No model call is wired up yet. The
-  pipeline returns transcripts only. `TranscriptResult` is the intended input.
-- **Caching (hour 6).** `Config.cache_dir` exists and is unused. Every run
-  currently re-fetches. Cache key is video id + output language.
-- **Tiers 2 and 3 have not been exercised against live services.** Tier 2 has
-  no API key; tier 3's chunking arithmetic is unit-tested but its download path
-  has not run end-to-end here. Both are implemented, neither is proven.
+- **Tier 3 has never produced a transcript end to end.** The chunking arithmetic
+  is unit-tested and the ASR backends are written against verified API specs,
+  but the audio download path has not completed a run here -- YouTube has been
+  bot-gating this host. It is the one unproven claim in the design.
+- **The test matrix is incomplete.** 2 of 7 YouSumm samples have verified
+  results; 3 genuinely have no captions and need tier 3; the rest were blocked.
+  `output/comparison.md` holds what exists.
 - **"Captions not ready yet."** YouSumm queues these and notifies up to 24 hours
   later. The chain currently falls through to speech recognition instead; a
   retry-later status is the better answer and is not implemented.
