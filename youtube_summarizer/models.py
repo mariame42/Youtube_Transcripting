@@ -121,7 +121,11 @@ class Transcript:
     language: str
     source: TextSource
     provider: str
-    is_generated: bool = True
+    #: True = auto-generated, False = human-written, None = the provider does
+    #: not say. Guessing False would claim human-written captions we never
+    #: verified, and Arabic auto-captions are the known weak point the brief
+    #: calls out -- so the uncertainty is kept rather than flattened.
+    is_generated: bool | None = True
     cost_usd: float = 0.0
     #: Seconds of audio actually billed/processed (ASR tiers); 0 for caption tiers.
     billed_audio_s: float = 0.0
@@ -141,6 +145,13 @@ class Transcript:
             "source": self.source.value,
             "provider": self.provider,
             "is_generated": self.is_generated,
+            "provenance": (
+                "unknown"
+                if self.is_generated is None
+                else "auto-generated"
+                if self.is_generated
+                else "manual"
+            ),
             "segment_count": len(self.segments),
             "covered_s": round(self.covered_s, 2),
             "cost_usd": round(self.cost_usd, 6),
@@ -159,6 +170,12 @@ class TranscriptResult:
     attempts: list[SourceAttempt] = field(default_factory=list)
     elapsed_s: float = 0.0
     cache_hit: bool = False
+    #: None when summarisation was not requested, or when it failed. A summary
+    #: failure must never discard the transcript -- that is the deliverable the
+    #: brief treats as mandatory, and it has already been paid for.
+    summary: Summary | None = None
+    #: Why the summary is absent, when it is.
+    summary_error: str | None = None
 
     @property
     def cost_usd(self) -> float:
@@ -173,6 +190,8 @@ class TranscriptResult:
             "elapsed_s": round(self.elapsed_s, 3),
             "cost_usd": round(self.cost_usd, 6),
             "cache_hit": self.cache_hit,
+            "summary": self.summary.as_dict() if self.summary else None,
+            "summary_error": self.summary_error,
         }
 
 
@@ -207,3 +226,85 @@ def speech_ratio(text: str) -> float:
     if not raw:
         return 0.0
     return len(re.sub(r"\s+", "", strip_non_speech(text))) / len(raw)
+
+
+# --------------------------------------------------------------------------- #
+# Summarisation
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class KeyPoint:
+    """One substantive moment, anchored to a timestamp in the transcript."""
+
+    timestamp: str
+    point: str
+
+    def as_dict(self) -> dict:
+        return {"timestamp": self.timestamp, "point": self.point}
+
+
+@dataclass(frozen=True)
+class QuestionAnswer:
+    """A question a viewer would ask, answered only from the transcript.
+
+    ``timestamps`` is empty exactly when the transcript does not answer the
+    question -- an outcome the prompt treats as a valid, useful result rather
+    than a failure to paper over.
+    """
+
+    question: str
+    answer: str
+    timestamps: list[str]
+
+    @property
+    def answered(self) -> bool:
+        return bool(self.timestamps)
+
+    def as_dict(self) -> dict:
+        return {
+            "question": self.question,
+            "answer": self.answer,
+            "timestamps": list(self.timestamps),
+            "answered_from_transcript": self.answered,
+        }
+
+
+@dataclass
+class Summary:
+    """The summary stage's output, plus what it cost to produce."""
+
+    language: str
+    title: str
+    summary: str
+    key_points: list[KeyPoint]
+    questions: list[QuestionAnswer]
+    #: Non-empty when the model judged the transcript too thin to summarise well.
+    coverage_note: str = ""
+    provider: str = ""
+    cost_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    elapsed_s: float = 0.0
+    #: True when the transcript was clipped to fit the model's context window.
+    transcript_truncated: bool = False
+    #: Timestamp-verification result, filled by summarize.grounding.verify.
+    #: Shipped with the result so a reader can see how well-sourced it is.
+    grounding: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "language": self.language,
+            "title": self.title,
+            "summary": self.summary,
+            "key_points": [k.as_dict() for k in self.key_points],
+            "questions": [q.as_dict() for q in self.questions],
+            "coverage_note": self.coverage_note,
+            "provider": self.provider,
+            "cost_usd": round(self.cost_usd, 6),
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "elapsed_s": round(self.elapsed_s, 3),
+            "transcript_truncated": self.transcript_truncated,
+            "grounding": self.grounding,
+        }

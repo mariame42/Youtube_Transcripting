@@ -7,7 +7,10 @@ videos with no summary generated.
 
 from __future__ import annotations
 
+import errno
+
 import pytest
+import requests
 
 from youtube_summarizer.config import Config
 from youtube_summarizer.errors import (
@@ -16,8 +19,10 @@ from youtube_summarizer.errors import (
     CaptionsUnavailable,
     ConfigurationError,
     FatalVideoError,
+    NetworkUnavailable,
     NoSpeechDetected,
     VideoPrivate,
+    YouTubeBlocked,
 )
 from youtube_summarizer.models import (
     AttemptOutcome,
@@ -54,10 +59,12 @@ class FakeSource(TranscriptSourceBase):
         text: str = SPEECH,
         cost: float = 0.0,
         available: bool = True,
+        reaches_youtube_directly: bool = True,
     ) -> None:
         super().__init__(config)
         self.name = name
         self.kind = kind
+        self.reaches_youtube_directly = reaches_youtube_directly
         self._raises = raises
         self._text = text
         self._cost = cost
@@ -105,7 +112,7 @@ class TestAutomaticFallback:
         """The headline requirement: a blocked tier 1 hands over by itself."""
         config = Config()
         blocked = FakeSource(config, name="captions", raises=BlockedByYouTube("datacenter IP"))
-        working = FakeSource(config, name="third_party", cost=0.006)
+        working = FakeSource(config, name="third_party", cost=0.006, reaches_youtube_directly=False)
 
         result = pipeline(blocked, working, config=config).run(VIDEO_URL)
 
@@ -241,6 +248,74 @@ class TestMetadataProbe:
         assert result.transcript.provider == "sr"
 
 
+class TestYouTubeBlocked:
+    """A gated host is not the same finding as a video with no transcript."""
+
+    def test_later_direct_tiers_are_skipped_once_the_gate_is_hit(self) -> None:
+        config = Config()
+        later = FakeSource(config, name="speech_recognition")
+        with pytest.raises(YouTubeBlocked):
+            pipeline(
+                FakeSource(config, name="captions", raises=BlockedByYouTube("gated")),
+                later,
+                config=config,
+            ).run(VIDEO_URL)
+        assert later.calls == 0, "a gated host must not retry the same refusal"
+
+    def test_the_third_party_tier_still_runs(self) -> None:
+        """It reaches YouTube through someone else, so the gate does not apply."""
+        config = Config()
+        provider = FakeSource(
+            config, name="third_party", cost=0.006, reaches_youtube_directly=False
+        )
+        result = pipeline(
+            FakeSource(config, name="captions", raises=BlockedByYouTube("gated")),
+            provider,
+            config=config,
+        ).run(VIDEO_URL)
+        assert provider.calls == 1
+        assert result.transcript.provider == "third_party"
+
+    def test_the_error_names_the_remedies(self) -> None:
+        config = Config()
+        with pytest.raises(YouTubeBlocked) as excinfo:
+            pipeline(
+                FakeSource(config, name="captions", raises=BlockedByYouTube("gated")),
+                config=config,
+            ).run(VIDEO_URL)
+        message = str(excinfo.value)
+        assert "SUPADATA_API_KEY" in message
+        assert "WEBSHARE_PROXY" in message
+        assert excinfo.value.code == "youtube_blocked"
+
+    def test_a_real_source_failure_still_reads_as_all_sources_failed(self) -> None:
+        """Only report a gate when the gate is the whole story."""
+        config = Config()
+        with pytest.raises(AllSourcesFailed):
+            pipeline(
+                FakeSource(config, name="captions", raises=BlockedByYouTube("gated")),
+                FakeSource(
+                    config,
+                    name="third_party",
+                    raises=CaptionsUnavailable("no captions exist"),
+                    reaches_youtube_directly=False,
+                ),
+                config=config,
+            ).run(VIDEO_URL)
+
+    def test_skipped_tiers_are_recorded_with_the_reason(self) -> None:
+        config = Config()
+        with pytest.raises(YouTubeBlocked) as excinfo:
+            pipeline(
+                FakeSource(config, name="captions", raises=BlockedByYouTube("gated")),
+                FakeSource(config, name="ytdlp_captions"),
+                config=config,
+            ).run(VIDEO_URL)
+        skipped = excinfo.value.attempts[1]
+        assert skipped.outcome is AttemptOutcome.SKIPPED
+        assert skipped.error_code == "blocked_by_youtube"
+
+
 class TestFatalConditionsStopTheChain:
     def test_a_private_video_aborts_without_trying_later_tiers(self) -> None:
         """Downloading and transcribing a private video cannot ever work."""
@@ -369,3 +444,64 @@ class TestSegmentFormatting:
     )
     def test_timestamps_match_youtubes_format(self, start: float, expected: str) -> None:
         assert Segment(start=start, duration=1.0, text="x").timestamp == expected
+
+
+class TestNetworkOutageIsNotAFinding:
+    """An outage must never be reported as "this video has no transcript".
+
+    During a real outage mid-test-run, every tier failed in under a second and
+    the run ended as all_sources_failed -- for a video that definitely has full
+    subtitles. A test report built from that cannot tell infrastructure from
+    evidence.
+    """
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            OSError(errno.ENETUNREACH, "Network is unreachable"),
+            OSError(errno.EHOSTUNREACH, "No route to host"),
+            requests.exceptions.ConnectionError("connection refused"),
+            requests.exceptions.Timeout("timed out"),
+        ],
+    )
+    def test_network_errors_abort_the_chain(self, exc: Exception) -> None:
+        config = Config()
+        later = FakeSource(config, name="sr", kind=TextSource.SPEECH_RECOGNITION)
+
+        with pytest.raises(NetworkUnavailable):
+            pipeline(FakeSource(config, name="captions", raises=exc), later, config=config).run(
+                VIDEO_URL
+            )
+
+        assert later.calls == 0, "no point trying another tier with no network"
+
+    def test_a_nested_socket_error_is_still_recognised(self) -> None:
+        """urllib3 and requests nest the original socket error in __cause__."""
+        wrapped = RuntimeError("wrapped")
+        wrapped.__cause__ = OSError(errno.ENETUNREACH, "Network is unreachable")
+        config = Config()
+
+        with pytest.raises(NetworkUnavailable):
+            pipeline(FakeSource(config, name="captions", raises=wrapped), config=config).run(
+                VIDEO_URL
+            )
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            FileNotFoundError(errno.ENOENT, "ffmpeg not found"),
+            PermissionError(errno.EACCES, "permission denied"),
+            OSError(errno.ENOSPC, "no space left on device"),
+            ValueError("an ordinary bug"),
+        ],
+    )
+    def test_non_network_errors_still_let_the_chain_continue(self, exc: Exception) -> None:
+        """A missing binary or a full disk is not an outage."""
+        config = Config()
+        result = pipeline(
+            FakeSource(config, name="captions", raises=exc),
+            FakeSource(config, name="third_party"),
+            config=config,
+        ).run(VIDEO_URL)
+
+        assert result.transcript.provider == "third_party"

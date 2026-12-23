@@ -81,6 +81,25 @@ endif
 	@mkdir -p out
 	$(UV) run youtube-summarizer "$(URL)" --lang $(OUT_LANG) --json -o "out/transcript-$(OUT_LANG).json"
 
+summarize: ## Transcript + summary/key points/Q&A: make summarize URL=... [OUT_LANG=en|ar]
+ifndef URL
+	$(error URL is required, e.g. make summarize URL=https://youtu.be/VIDEO_ID)
+endif
+	@mkdir -p out
+	$(UV) run youtube-summarizer "$(URL)" --lang $(OUT_LANG) --summarize \
+		--json -o "out/$(OUT_LANG)-summary.json"
+	@$(UV) run youtube-summarizer "$(URL)" --lang $(OUT_LANG) --summarize --summary-only --shape-arabic
+
+# Re-summarise a transcript already on disk: no YouTube access, one model call.
+# Lets you A/B summary models on the same transcript without re-fetching it --
+# which matters when fetching needed a residential IP or a paid provider.
+resummarize: ## Summarise a saved transcript: make resummarize FILE=out/ar.json [OUT_LANG=en|ar]
+ifndef FILE
+	$(error FILE is required, e.g. make resummarize FILE=out/ar-summary.json)
+endif
+	$(UV) run youtube-summarizer --from-transcript "$(FILE)" --lang $(OUT_LANG) \
+		--summary-only --shape-arabic
+
 # Distinguishes genuinely corrupt Arabic from a terminal that cannot shape it.
 verify-arabic: ## Check an Arabic transcript for real corruption: make verify-arabic URL=...
 ifndef URL

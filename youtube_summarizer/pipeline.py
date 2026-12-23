@@ -25,18 +25,23 @@ The three rules that define the chain's behaviour:
 
 from __future__ import annotations
 
+import errno
 import logging
 import time
 from collections.abc import Iterable
+
+import requests
 
 from .config import Config
 from .errors import (
     AllSourcesFailed,
     ConfigurationError,
     FatalVideoError,
+    NetworkUnavailable,
     NoSpeechDetected,
     PipelineError,
     SourceUnavailable,
+    YouTubeBlocked,
 )
 from .models import (
     AttemptOutcome,
@@ -49,9 +54,35 @@ from .models import (
     strip_non_speech,
 )
 from .sources import TranscriptSourceBase, build_chain
+from .summarize import build_summarizer
 from .youtube import extract_video_id, probe_video
 
 logger = logging.getLogger(__name__)
+
+#: errnos that mean "there is no route to the internet", as opposed to the many
+#: other things an OSError can be. Catching bare OSError here would misreport a
+#: missing ffmpeg binary (FileNotFoundError) or a full disk as a network outage.
+_NETWORK_ERRNOS = frozenset(
+    {
+        errno.ENETUNREACH,
+        errno.ENETDOWN,
+        errno.EHOSTUNREACH,
+        errno.ECONNREFUSED,
+        errno.ECONNRESET,
+        errno.ETIMEDOUT,
+    }
+)
+
+
+def _is_network_error(exc: BaseException) -> bool:
+    """Whether ``exc`` means the host cannot reach the network at all."""
+    if isinstance(exc, requests.exceptions.ConnectionError | requests.exceptions.Timeout):
+        return True
+    if isinstance(exc, OSError) and exc.errno in _NETWORK_ERRNOS:
+        return True
+    # urllib3/requests nest the original socket error in __cause__.
+    cause = exc.__cause__
+    return cause is not None and cause is not exc and _is_network_error(cause)
 
 
 class TranscriptPipeline:
@@ -67,13 +98,21 @@ class TranscriptPipeline:
 
     # ----------------------------------------------------------------- #
 
-    def run(self, url_or_id: str, target_language: str | None = None) -> TranscriptResult:
-        """Fetch a transcript for ``url_or_id``.
+    def run(
+        self,
+        url_or_id: str,
+        target_language: str | None = None,
+        summarize: bool = False,
+    ) -> TranscriptResult:
+        """Fetch a transcript for ``url_or_id``, optionally summarising it.
 
         :param url_or_id: any YouTube URL form, or a bare 11-character video id.
         :param target_language: ``en`` or ``ar``; the language the caller wants
-            output in. Used to pick the best caption track, and passed to the
-            ASR tier as a spoken-language hint. Translation happens downstream.
+            output in. Used to pick the best caption track, passed to the ASR
+            tier as a spoken-language hint, and used as the summary's output
+            language -- which is where translation actually happens.
+        :param summarize: also generate summary, key points and Q&A. Off by
+            default so transcript-only runs cost nothing extra and stay fast.
         :returns: the transcript plus the full attempt log, timing and cost.
         :raises FatalVideoError: the video can never be transcribed.
         :raises AllSourcesFailed: every tier was tried and none succeeded.
@@ -87,7 +126,81 @@ class TranscriptPipeline:
         metadata = VideoMetadata(video_id=video_id)
         attempts: list[SourceAttempt] = []
 
+        try:
+            result = self._walk_chain(video_id, metadata, language, attempts, started)
+            if summarize:
+                self.add_summary(result, language)
+            return result
+        except PipelineError as exc:
+            # Attach the chain to whatever is propagating, so callers can report
+            # which tiers ran even when the outcome was fatal.
+            exc.attempts = attempts
+            raise
+
+    def add_summary(self, result: TranscriptResult, target_language: str) -> TranscriptResult:
+        """Attach a summary to ``result``, in place, degrading rather than raising.
+
+        A summary failure leaves the transcript intact and records why in
+        ``summary_error``. The transcript is the mandatory deliverable and has
+        already been paid for -- losing it because a second, optional stage
+        failed would be the wrong trade.
+        """
+        summarizer = build_summarizer(self.config)
+        if not summarizer.available:
+            result.summary_error = summarizer.unavailable_reason
+            logger.info("Skipping summary: %s", result.summary_error)
+            return result
+
+        started = time.monotonic()
+        try:
+            result.summary = summarizer.summarize(
+                result.transcript.segments,
+                target_language,
+                metadata=result.metadata,
+                source_language=result.transcript.language,
+            )
+        except PipelineError as exc:
+            result.summary_error = str(exc)
+            logger.warning("Summary failed, keeping the transcript: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - an optional stage must not
+            # take down a completed transcript run.
+            logger.exception("Summary raised an unexpected error")
+            result.summary_error = f"{type(exc).__name__}: {exc}"
+        else:
+            result.elapsed_s += time.monotonic() - started
+        return result
+
+    def _walk_chain(
+        self,
+        video_id: str,
+        metadata: VideoMetadata,
+        language: str,
+        attempts: list[SourceAttempt],
+        started: float,
+    ) -> TranscriptResult:
+        """Walk the tiers in order. Split out so :meth:`run` can annotate errors."""
+        youtube_blocked = False
+
         for source in self.sources:
+            # Once the bot gate has refused us, every other tier that contacts
+            # YouTube from this host gets the same answer. Skipping them turns
+            # four identical walls of text into one actionable verdict, and
+            # stops the futile requests that deepen the block.
+            if youtube_blocked and source.reaches_youtube_directly:
+                logger.info("Skipping %s: YouTube is blocking this host", source.name)
+                attempts.append(
+                    SourceAttempt(
+                        source=source.name,
+                        outcome=AttemptOutcome.SKIPPED,
+                        error_code="blocked_by_youtube",
+                        detail=(
+                            "Skipped: YouTube is blocking this host, so this tier "
+                            "would be refused the same way"
+                        ),
+                    )
+                )
+                continue
+
             # The ASR tier needs a duration to chunk and price the run, so the
             # metadata probe is deferred until something actually asks for it.
             # Tiers 1 and 2 do not need it, and skipping it keeps the common
@@ -97,6 +210,8 @@ class TranscriptPipeline:
 
             attempt, transcript = self._try_source(source, metadata, language)
             attempts.append(attempt)
+            if attempt.error_code == "blocked_by_youtube":
+                youtube_blocked = True
 
             if transcript is not None:
                 transcript = self._verify_speech(transcript)
@@ -117,6 +232,14 @@ class TranscriptPipeline:
 
             if attempt.outcome is AttemptOutcome.FATAL:
                 raise self._fatal_from(attempt)
+
+        # A gated host and a video with no transcript anywhere look identical in
+        # an `all_sources_failed`, but they need completely different responses.
+        if youtube_blocked and not any(
+            a.outcome is AttemptOutcome.FAILED and a.error_code != "blocked_by_youtube"
+            for a in attempts
+        ):
+            raise YouTubeBlocked(video_id, attempts)
 
         raise AllSourcesFailed(video_id, attempts)
 
@@ -155,6 +278,8 @@ class TranscriptPipeline:
                 ),
                 None,
             )
+        except NetworkUnavailable:
+            raise
         except (SourceUnavailable, ConfigurationError) as exc:
             logger.info("%s did not deliver: %s", source.name, exc)
             return (
@@ -169,6 +294,17 @@ class TranscriptPipeline:
             )
         except Exception as exc:  # noqa: BLE001 - a bug in one tier must not
             # take down the chain; log it loudly and let the next tier try.
+            if _is_network_error(exc):
+                # No network means every later tier fails the same way in
+                # milliseconds, and the run would end as "no source succeeded"
+                # -- indistinguishable from a video that genuinely has no
+                # transcript. Abort and say which it was.
+                logger.error("%s could not reach the network: %s", source.name, exc)
+                raise NetworkUnavailable(
+                    f"The network is unreachable, so {source.name} could not be "
+                    f"attempted. This says nothing about the video; re-run when "
+                    f"connectivity is restored."
+                ) from exc
             logger.exception("%s raised an unexpected error", source.name)
             return (
                 SourceAttempt(
@@ -259,6 +395,7 @@ def fetch_transcript(
     url_or_id: str,
     target_language: str | None = None,
     config: Config | None = None,
+    summarize: bool = False,
 ) -> TranscriptResult:
     """Convenience wrapper: build a pipeline from the environment and run it."""
-    return TranscriptPipeline(config=config).run(url_or_id, target_language)
+    return TranscriptPipeline(config=config).run(url_or_id, target_language, summarize=summarize)

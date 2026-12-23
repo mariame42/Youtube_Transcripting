@@ -10,20 +10,56 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
 from .config import Config
 from .display import INSTALL_HINT, shape_for_terminal, shaping_available
-from .errors import AllSourcesFailed, FatalVideoError, PipelineError
+from .errors import AllSourcesFailed, FatalVideoError, PipelineError, YouTubeBlocked
 from .models import AttemptOutcome, TranscriptResult
 from .pipeline import TranscriptPipeline
+from .store import TranscriptFileError, load_result
+
+# --------------------------------------------------------------------------- #
+# Colour
+#
+# Only ever applied to text headed for a terminal. Escape codes written into a
+# redirected stream or an `-o` file would corrupt it, so every call site passes
+# an explicit decision rather than colouring by default.
+# --------------------------------------------------------------------------- #
+
+_RED = "\033[31m"
+_YELLOW = "\033[33m"
+_GREEN = "\033[32m"
+_DIM = "\033[2m"
+_RESET = "\033[0m"
+
+
+def supports_colour(stream) -> bool:
+    """Whether ``stream`` is a terminal that should receive escape codes.
+
+    Honours the ``NO_COLOR`` convention and ``FORCE_COLOR`` for CI, and treats
+    a non-tty (pipe, file, captured output) as plain text.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    return bool(getattr(stream, "isatty", None) and stream.isatty())
+
+
+def _paint(text: str, colour: str, enabled: bool) -> str:
+    return f"{colour}{text}{_RESET}" if enabled else text
+
 
 #: Exit codes, so the test harness in hour 7 can distinguish outcomes.
 EXIT_OK = 0
 EXIT_FATAL_VIDEO = 2
 EXIT_NO_SOURCE = 3
 EXIT_USAGE = 4
+#: The host cannot reach YouTube, which is an operator problem, not a video one.
+EXIT_YOUTUBE_BLOCKED = 5
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +68,27 @@ def build_parser() -> argparse.ArgumentParser:
         description="Fetch a timestamped YouTube transcript via an automatic fallback chain.",
     )
     parser.add_argument("url", nargs="?", help="YouTube URL or 11-character video id")
+    parser.add_argument(
+        "-s",
+        "--summarize",
+        action="store_true",
+        help="Also generate summary, key points and Q&A in the output language",
+    )
+    parser.add_argument(
+        "-f",
+        "--from-transcript",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "Summarise a transcript saved earlier by --json instead of fetching "
+            "one. Implies --summarize; costs one model call and no YouTube access"
+        ),
+    )
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Print just the summary block, omitting the transcript and chain",
+    )
     parser.add_argument(
         "-l",
         "--lang",
@@ -79,30 +136,69 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(config.describe(), indent=2))
         return EXIT_OK
 
-    if not args.url:
+    if not args.url and not args.from_transcript:
         build_parser().print_usage(sys.stderr)
-        print("\nerror: a YouTube URL is required (or use --check)", file=sys.stderr)
+        print(
+            "\nerror: a YouTube URL is required (or --from-transcript FILE, or --check)",
+            file=sys.stderr,
+        )
         return EXIT_USAGE
 
+    # --from-transcript skips the whole fallback chain: the transcript is
+    # already on disk, so this is a pure summary run.
+    if args.from_transcript:
+        try:
+            result = load_result(args.from_transcript)
+        except TranscriptFileError as exc:
+            _report_failure(exc, exc.code)
+            return EXIT_USAGE
+        language = (args.lang or config.default_language).lower()
+        TranscriptPipeline(config).add_summary(result, language)
+        if result.summary is None:
+            _report_failure(
+                Exception(result.summary_error or "summary unavailable"), "summarization_failed"
+            )
+            return EXIT_NO_SOURCE
+        return _emit(result, args)
+
     try:
-        result = TranscriptPipeline(config).run(args.url, args.lang)
+        result = TranscriptPipeline(config).run(
+            args.url, args.lang, summarize=args.summarize or args.summary_only
+        )
+    except YouTubeBlocked as exc:
+        # Printed without the per-tier wall of identical refusals: they all say
+        # the same thing, and the remedy is what the reader needs.
+        _report_failure(exc, exc.code)
+        return EXIT_YOUTUBE_BLOCKED
     except FatalVideoError as exc:
         _report_failure(exc, getattr(exc, "code", "fatal"))
         return EXIT_FATAL_VIDEO
     except AllSourcesFailed as exc:
         _report_failure(exc, exc.code)
+        red = supports_colour(sys.stderr)
         for attempt in exc.attempts:
-            print(
-                f"    {attempt.source:<20} {attempt.outcome.value:<8} {attempt.detail or ''}",
-                file=sys.stderr,
-            )
+            line = f"    {attempt.source:<20} {attempt.outcome.value:<8} {attempt.detail or ''}"
+            colour = _RED if attempt.outcome is AttemptOutcome.FAILED else _DIM
+            print(_paint(line, colour, red), file=sys.stderr)
         return EXIT_NO_SOURCE
     except PipelineError as exc:
         _report_failure(exc, getattr(exc, "code", "error"))
         return EXIT_NO_SOURCE
 
+    return _emit(result, args)
+
+
+def _emit(result: TranscriptResult, args: argparse.Namespace) -> int:
+    """Render the result and write it to stdout or ``--output``."""
     if args.shape_arabic and not shaping_available():
-        print(f"warning: --shape-arabic ignored.\n{INSTALL_HINT}", file=sys.stderr)
+        print(
+            _paint(
+                f"warning: --shape-arabic ignored.\n{INSTALL_HINT}",
+                _YELLOW,
+                supports_colour(sys.stderr),
+            ),
+            file=sys.stderr,
+        )
 
     rendered = (
         # JSON deliberately never gets shaped: it is data, and presentation
@@ -113,8 +209,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.json
         else render_text(
             result,
-            include_segments=not args.no_segments,
+            include_segments=not args.no_segments and not args.summary_only,
             shape_arabic=args.shape_arabic,
+            # Writing to a file means no escape codes, whatever stdout is.
+            colour=supports_colour(sys.stdout) and args.output is None,
+            summary_only=args.summary_only,
         )
     )
 
@@ -132,15 +231,21 @@ def render_text(
     result: TranscriptResult,
     include_segments: bool = True,
     shape_arabic: bool = False,
+    colour: bool = False,
+    summary_only: bool = False,
 ) -> str:
     """Human-readable report: provenance and cost first, transcript second."""
     transcript = result.transcript
+    shape = shape_for_terminal if shape_arabic else (lambda text: text)
+
+    if summary_only:
+        return "\n".join(_render_summary(result, shape, colour))
+
     lines = [
         f"Video       {result.metadata.title or result.metadata.video_id}",
         f"URL         {result.metadata.url}",
         f"Source      {transcript.source.value} via {transcript.provider}",
-        f"Language    {transcript.language}"
-        f"{' (auto-generated)' if transcript.is_generated else ' (manual captions)'}",
+        f"Language    {transcript.language}{_provenance(transcript.is_generated)}",
         f"Segments    {len(transcript.segments)} covering {transcript.covered_s / 60:.1f} min",
         f"Time        {result.elapsed_s:.2f} s",
         f"Cost        ${result.cost_usd:.5f}",
@@ -149,29 +254,112 @@ def render_text(
     ]
 
     marker = {
-        AttemptOutcome.SUCCESS: "OK  ",
-        AttemptOutcome.SKIPPED: "skip",
-        AttemptOutcome.FAILED: "fail",
-        AttemptOutcome.FATAL: "STOP",
+        AttemptOutcome.SUCCESS: ("OK  ", _GREEN),
+        AttemptOutcome.SKIPPED: ("skip", _DIM),
+        AttemptOutcome.FAILED: ("fail", _RED),
+        AttemptOutcome.FATAL: ("STOP", _RED),
     }
     for attempt in result.attempts:
+        label, tint = marker[attempt.outcome]
+        # Only the marker and detail are tinted. The transcript itself is never
+        # coloured: escape codes interleaved with bidi-reordered Arabic produce
+        # genuinely unreadable output.
         lines.append(
-            f"  [{marker[attempt.outcome]}] {attempt.source:<20} "
-            f"{attempt.elapsed_s:6.2f}s  {attempt.detail or ''}"
+            f"  [{_paint(label, tint, colour)}] {attempt.source:<20} "
+            f"{attempt.elapsed_s:6.2f}s  {_paint(attempt.detail or '', tint, colour)}"
         )
+
+    if result.summary or result.summary_error:
+        lines += [""] + _render_summary(result, shape, colour)
 
     if include_segments:
         lines += ["", "Transcript"]
         # The timestamp stays left-to-right; only the text is shaped, so the
         # two do not fight over the direction of the line.
-        shape = shape_for_terminal if shape_arabic else (lambda text: text)
         lines += [f"  [{s.timestamp}] {shape(s.text)}" for s in transcript.segments]
 
     return "\n".join(lines)
 
 
+def _render_summary(result: TranscriptResult, shape, colour: bool) -> list[str]:
+    """The summary block: paragraph, key points, then Q&A.
+
+    Timestamps are left unshaped and outside the shaped span -- they are digits,
+    not language, and dragging them into a bidi run reverses them.
+    """
+    if result.summary is None:
+        return [
+            _paint(
+                f"Summary     unavailable: {result.summary_error or 'not requested'}",
+                _YELLOW,
+                colour,
+            )
+        ]
+
+    s = result.summary
+    grounding = s.grounding or {}
+    verified = grounding.get("grounded_ratio")
+    lines = [
+        _paint("Summary", _GREEN, colour),
+        f"  model       {s.provider}",
+        f"  cost        ${s.cost_usd:.5f}  ({s.input_tokens:,} in / {s.output_tokens:,} out, {s.elapsed_s:.1f}s)",
+    ]
+    if verified is not None:
+        note = f"  citations   {verified * 100:.0f}% verified against the transcript"
+        if grounding.get("dropped"):
+            note += f" ({grounding['dropped']} unverifiable, removed)"
+        lines.append(_paint(note, _DIM if verified == 1.0 else _YELLOW, colour))
+    if s.transcript_truncated:
+        lines.append(
+            _paint(
+                "  note        transcript was truncated to fit the context window", _YELLOW, colour
+            )
+        )
+    if s.coverage_note:
+        lines.append(_paint(f"  coverage    {shape(s.coverage_note)}", _YELLOW, colour))
+
+    if s.title:
+        lines += ["", f"  {shape(s.title)}"]
+    if s.summary:
+        lines += ["", _wrap(shape(s.summary), indent="  ")]
+
+    if s.key_points:
+        lines += ["", "Key points"]
+        lines += [f"  [{k.timestamp}] {shape(k.point)}" for k in s.key_points]
+
+    if s.questions:
+        lines += ["", "Questions"]
+        for qa in s.questions:
+            lines.append(f"  Q  {shape(qa.question)}")
+            lines.append(_wrap(shape(qa.answer), indent="     "))
+            cited = ", ".join(qa.timestamps)
+            lines.append(
+                f"     [{cited}]"
+                if cited
+                else _paint("     [not answered in the transcript]", _YELLOW, colour)
+            )
+            lines.append("")
+    return lines
+
+
+def _wrap(text: str, indent: str = "", width: int = 88) -> str:
+    """Soft-wrap a paragraph. Arabic is wrapped by character count like any text."""
+    import textwrap
+
+    return textwrap.fill(text, width=width, initial_indent=indent, subsequent_indent=indent)
+
+
+def _provenance(is_generated: bool | None) -> str:
+    """Label caption provenance, including when the provider does not report it."""
+    if is_generated is None:
+        return " (provenance not reported by this provider)"
+    return " (auto-generated)" if is_generated else " (manual captions)"
+
+
 def _report_failure(exc: Exception, code: str) -> None:
-    print(f"error [{code}]: {exc}", file=sys.stderr)
+    """Print a failure to stderr, in red when stderr is a terminal."""
+    red = supports_colour(sys.stderr)
+    print(_paint(f"error [{code}]: {exc}", _RED, red), file=sys.stderr)
 
 
 def _configure_logging(verbosity: int) -> None:
