@@ -23,7 +23,12 @@ from pathlib import Path
 
 from .errors import PipelineError
 from .models import (
+    AttemptOutcome,
+    KeyPoint,
+    QuestionAnswer,
     Segment,
+    SourceAttempt,
+    Summary,
     TextSource,
     Transcript,
     TranscriptResult,
@@ -35,6 +40,58 @@ class TranscriptFileError(PipelineError):
     """The file is missing, unreadable, or not a transcript run."""
 
     code = "bad_transcript_file"
+
+
+def summary_from_dict(payload: dict) -> Summary:
+    """Rebuild a :class:`Summary` from its ``as_dict`` form."""
+    return Summary(
+        language=payload.get("language", ""),
+        title=payload.get("title", ""),
+        summary=payload.get("summary", ""),
+        key_points=[
+            KeyPoint(timestamp=str(k.get("timestamp", "")), point=str(k.get("point", "")))
+            for k in payload.get("key_points") or []
+        ],
+        questions=[
+            QuestionAnswer(
+                question=str(q.get("question", "")),
+                answer=str(q.get("answer", "")),
+                timestamps=[str(t) for t in (q.get("timestamps") or [])],
+            )
+            for q in payload.get("questions") or []
+        ],
+        coverage_note=payload.get("coverage_note", ""),
+        provider=payload.get("provider", ""),
+        cost_usd=float(payload.get("cost_usd", 0.0) or 0.0),
+        input_tokens=int(payload.get("input_tokens", 0) or 0),
+        output_tokens=int(payload.get("output_tokens", 0) or 0),
+        elapsed_s=float(payload.get("elapsed_s", 0.0) or 0.0),
+        transcript_truncated=bool(payload.get("transcript_truncated", False)),
+        grounding=payload.get("grounding") or {},
+    )
+
+
+def result_from_dict(payload: dict) -> TranscriptResult:
+    """Rebuild a full :class:`TranscriptResult`, attempt log included.
+
+    Used by the cache, which stores exactly what ``as_dict`` produces.
+    """
+    result = _result_from_payload(payload, source_label="cache")
+    for raw in payload.get("attempts") or []:
+        result.attempts.append(
+            SourceAttempt(
+                source=raw.get("source", "unknown"),
+                outcome=AttemptOutcome(raw.get("outcome", "success")),
+                elapsed_s=float(raw.get("elapsed_s", 0.0) or 0.0),
+                cost_usd=float(raw.get("cost_usd", 0.0) or 0.0),
+                error_code=raw.get("error_code"),
+                detail=raw.get("detail"),
+            )
+        )
+    result.elapsed_s = float(payload.get("elapsed_s", 0.0) or 0.0)
+    if payload.get("summary"):
+        result.summary = summary_from_dict(payload["summary"])
+    return result
 
 
 def load_result(path: str | Path) -> TranscriptResult:
@@ -79,8 +136,27 @@ def load_result(path: str | Path) -> TranscriptResult:
     if not segments:
         raise TranscriptFileError(f"{path} contains only empty segments")
 
+    return _result_from_payload(payload, source_label=path.stem)
+
+
+def _result_from_payload(payload: dict, source_label: str) -> TranscriptResult:
+    """Shared rebuild for both the file loader and the cache."""
+    body = payload.get("transcript") if "transcript" in payload else payload
+    raw_segments = (body or {}).get("segments") or []
+    segments = [
+        Segment(
+            start=float(s.get("start", 0.0)),
+            duration=float(s.get("duration", 0.0)),
+            text=str(s.get("text", "")),
+        )
+        for s in raw_segments
+        if str(s.get("text", "")).strip()
+    ]
+    if not segments:
+        raise TranscriptFileError("No usable transcript segments")
+
     video = payload.get("video") or {}
-    video_id = body.get("video_id") or video.get("video_id") or path.stem
+    video_id = body.get("video_id") or video.get("video_id") or source_label
 
     # `source` is informational once loaded; an unrecognised value should not
     # block a re-summarise of a perfectly good transcript.

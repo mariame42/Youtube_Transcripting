@@ -14,6 +14,7 @@ import os
 import sys
 from pathlib import Path
 
+from .cache import Cache
 from .config import Config
 from .display import INSTALL_HINT, shape_for_terminal, shaping_available
 from .errors import AllSourcesFailed, FatalVideoError, PipelineError, YouTubeBlocked
@@ -116,6 +117,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Ignore any cached result and fetch again, replacing the entry",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        nargs="?",
+        const="",
+        metavar="VIDEO_ID",
+        help="Delete cached entries for one video, or all of them, then exit",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Report which tiers are configured and exit, without contacting YouTube",
@@ -132,8 +145,17 @@ def main(argv: list[str] | None = None) -> int:
 
     config = Config.from_env()
 
+    if args.clear_cache is not None:
+        cache = Cache(config.cache.directory, enabled=True)
+        removed = cache.clear(args.clear_cache or None)
+        target = args.clear_cache or "all videos"
+        print(f"Removed {removed} cached entr{'y' if removed == 1 else 'ies'} for {target}")
+        return EXIT_OK
+
     if args.check:
-        print(json.dumps(config.describe(), indent=2))
+        described = config.describe()
+        described["cache"].update(Cache(config.cache.directory).stats())
+        print(json.dumps(described, indent=2))
         return EXIT_OK
 
     if not args.url and not args.from_transcript:
@@ -153,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             _report_failure(exc, exc.code)
             return EXIT_USAGE
         language = (args.lang or config.default_language).lower()
-        TranscriptPipeline(config).add_summary(result, language)
+        TranscriptPipeline(config).add_summary(result, language, use_cache=not args.refresh)
         if result.summary is None:
             _report_failure(
                 Exception(result.summary_error or "summary unavailable"), "summarization_failed"
@@ -163,7 +185,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = TranscriptPipeline(config).run(
-            args.url, args.lang, summarize=args.summarize or args.summary_only
+            args.url,
+            args.lang,
+            summarize=args.summarize or args.summary_only,
+            use_cache=not args.refresh,
         )
     except YouTubeBlocked as exc:
         # Printed without the per-tier wall of identical refusals: they all say
@@ -247,7 +272,8 @@ def render_text(
         f"Source      {transcript.source.value} via {transcript.provider}",
         f"Language    {transcript.language}{_provenance(transcript.is_generated)}",
         f"Segments    {len(transcript.segments)} covering {transcript.covered_s / 60:.1f} min",
-        f"Time        {result.elapsed_s:.2f} s",
+        f"Time        {result.elapsed_s:.2f} s"
+        + (_paint("  (cache hit)", _GREEN, colour) if result.cache_hit else ""),
         f"Cost        ${result.cost_usd:.5f}",
         "",
         "Fallback chain",

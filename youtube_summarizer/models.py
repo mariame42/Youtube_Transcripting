@@ -182,7 +182,7 @@ class TranscriptResult:
         """Total run cost: the winning tier plus anything spent on failed tiers."""
         return sum(a.cost_usd for a in self.attempts)
 
-    def as_dict(self, include_segments: bool = True) -> dict:
+    def as_dict(self, include_segments: bool = True, include_summary: bool = True) -> dict:
         return {
             "video": self.metadata.as_dict(),
             "transcript": self.transcript.as_dict(include_segments=include_segments),
@@ -190,8 +190,10 @@ class TranscriptResult:
             "elapsed_s": round(self.elapsed_s, 3),
             "cost_usd": round(self.cost_usd, 6),
             "cache_hit": self.cache_hit,
-            "summary": self.summary.as_dict() if self.summary else None,
-            "summary_error": self.summary_error,
+            # Excluded when caching the transcript: summaries are cached under
+            # their own key, which includes the model and prompt fingerprint.
+            "summary": self.summary.as_dict() if (self.summary and include_summary) else None,
+            "summary_error": self.summary_error if include_summary else None,
         }
 
 

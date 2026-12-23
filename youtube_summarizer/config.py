@@ -309,6 +309,34 @@ class SummaryConfig:
 
 
 @dataclass
+class CacheConfig:
+    """Hour 6: cache by video id so a repeat request returns immediately.
+
+    Two TTLs, because successes and failures age differently. A transcript is
+    stable for weeks but not forever -- a video can gain a caption track, or
+    YouTube can replace auto-captions with a better pass. A fatal verdict is far
+    more reversible: a private video can be made public, a live stream ends and
+    gains a transcript, a region block lifts. Hence one day by default.
+    """
+
+    enabled: bool = True
+    directory: Path = PROJECT_ROOT / ".cache"
+    ttl_days: float = 30.0
+    negative_ttl_days: float = 1.0
+
+    @classmethod
+    def from_env(cls) -> CacheConfig:
+        defaults = cls()
+        directory = _env_str("CACHE_DIR")
+        return cls(
+            enabled=_env_bool("ENABLE_CACHE", True),
+            directory=Path(directory) if directory else defaults.directory,
+            ttl_days=_env_float("CACHE_TTL_DAYS", defaults.ttl_days),
+            negative_ttl_days=_env_float("CACHE_NEGATIVE_TTL_DAYS", defaults.negative_ttl_days),
+        )
+
+
+@dataclass
 class Config:
     """Top-level configuration object passed through the whole pipeline."""
 
@@ -317,6 +345,7 @@ class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
     summary: SummaryConfig = field(default_factory=SummaryConfig)
+    cache: CacheConfig = field(default_factory=CacheConfig)
 
     #: Below this fraction of real speech (after stripping [Music] and friends)
     #: a transcript is treated as speechless rather than summarised.
@@ -340,6 +369,7 @@ class Config:
             audio=AudioConfig.from_env(),
             asr=ASRConfig.from_env(),
             summary=SummaryConfig.from_env(),
+            cache=CacheConfig.from_env(),
             min_speech_ratio=_env_float("MIN_SPEECH_RATIO", 0.35),
             min_speech_chars=_env_int("MIN_SPEECH_CHARS", 120),
             default_language=_env_str("DEFAULT_OUTPUT_LANGUAGE", "en") or "en",
@@ -367,6 +397,11 @@ class Config:
                 "groq_key": bool(self.asr.groq_api_key),
                 "elevenlabs_key": bool(self.asr.elevenlabs_api_key),
             },
+            "cache": {
+                "enabled": self.cache.enabled,
+                "directory": str(self.cache.directory),
+                "ttl_days": self.cache.ttl_days,
+            },
             "summary": {
                 "enabled": self.summary.enabled,
                 "configured": self.summary.configured,
@@ -383,5 +418,6 @@ __all__ = [
     "AudioConfig",
     "ASRConfig",
     "SummaryConfig",
+    "CacheConfig",
     "PROJECT_ROOT",
 ]

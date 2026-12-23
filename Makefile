@@ -20,7 +20,7 @@ OUT_LANG ?= en
 SHAPE_ARABIC := $(if $(filter ar,$(OUT_LANG)),--shape-arabic,)
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-asr install-arabic sync lock test test-v lint format check run json verify-arabic compare clean reset
+.PHONY: help install install-asr install-arabic sync lock test test-v lint format check compare run json summarize resummarize refresh cache-clear verify-arabic clean reset
 
 help: ## Show this help
 	@echo "YouTube transcript pipeline"
@@ -28,7 +28,21 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 	@echo
-	@echo "  make run URL=https://youtu.be/VIDEO_ID [OUT_LANG=en|ar]"
+	@echo "Variables"
+	@echo "  URL=<youtube url or id>     the video to process"
+	@echo "  FILE=<path>                 a saved run, for resummarize"
+	@echo "  VIDEO=<id>                  one video, for cache-clear"
+	@echo "  OUT_LANG=en|ar              output language (default: en)"
+	@echo
+	@echo "Example"
+	@echo "  make summarize URL=https://youtu.be/VIDEO_ID OUT_LANG=ar"
+	@echo
+	@echo "Flags with no target of their own (pass to the CLI directly):"
+	@echo "  uv run youtube-summarizer --help"
+	@echo "    --summary-only   print just the summary block"
+	@echo "    --no-segments    provenance, time and cost only"
+	@echo "    --shape-arabic   join Arabic letters for a terminal that cannot"
+	@echo "    -vv              debug logging"
 
 install: ## Create .venv and install the pipeline with dev tools
 	$(UV) sync
@@ -100,6 +114,15 @@ endif
 	$(UV) run youtube-summarizer --from-transcript "$(FILE)" --lang $(OUT_LANG) \
 		--summary-only --shape-arabic
 
+refresh: ## Re-fetch ignoring the cache: make refresh URL=... [OUT_LANG=en|ar]
+ifndef URL
+	$(error URL is required, e.g. make refresh URL=https://youtu.be/VIDEO_ID)
+endif
+	$(UV) run youtube-summarizer "$(URL)" --lang $(OUT_LANG) --refresh $(SHAPE_ARABIC) -v
+
+cache-clear: ## Forget cached results: make cache-clear [VIDEO=id] (default: all)
+	$(UV) run youtube-summarizer --clear-cache $(VIDEO)
+
 # Distinguishes genuinely corrupt Arabic from a terminal that cannot shape it.
 verify-arabic: ## Check an Arabic transcript for real corruption: make verify-arabic URL=...
 ifndef URL
@@ -121,10 +144,10 @@ endif
 	      ' Arabic. Try --shape-arabic, or open the --json output in a browser.' \
 	      if not (pres or marks or runs) else 'Data is genuinely corrupt.')" "$(URL)"
 
-clean: ## Remove caches, downloaded audio and generated output
-	rm -rf .pytest_cache .ruff_cache .cache .work out
+clean: ## Remove build artifacts and generated output (keeps the video cache)
+	rm -rf .pytest_cache .ruff_cache .work out
 	find . -path ./.venv -prune -o -name __pycache__ -type d -print0 2>/dev/null \
 		| xargs -0 rm -rf
 
-reset: clean ## Also remove the virtualenv
-	rm -rf .venv
+reset: clean ## Also remove the virtualenv and the video cache
+	rm -rf .venv .cache
