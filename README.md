@@ -4,10 +4,12 @@ Technical assignment for X14 Media. Paste a YouTube URL, get a timestamped
 transcript, a translation, and a short summary with key points and Q&A, in
 English or Arabic.
 
-**Status: hours 2-6 are built** -- the fallback chain, long-video handling,
-error handling, summary, translation and caching. Remaining: the architecture
-document and the full test matrix. Progress against the plan is in
-[docs/plan.md](docs/plan.md).
+**Status: complete.** The fallback chain, long-video handling, error handling,
+summary, translation and caching are built; the architecture document is at
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); and all seven test samples have
+verified results in [output/comparison.md](output/comparison.md). Known
+limitations are listed at the end of this file. **Actual time spent: 7-8
+hours**, against the 10-15 the brief allows.
 
 Setup, commands and configuration are in **[DEVELOPER.md](DEVELOPER.md)**.
 
@@ -89,6 +91,11 @@ Summary
 That output is from a real run, with tier 1 genuinely blocked. It is the
 mandatory "fallback mechanisms that switch automatically" requirement shown
 working rather than asserted.
+
+Tier 1 was not blocked later the same day, so the runs recorded in
+[output/comparison.md](output/comparison.md) mostly resolve at tier 1 for free.
+Which tier answers depends on the host and the hour, not on the video -- that
+is the whole argument for having four of them.
 
 ## The fallback chain
 
@@ -252,7 +259,7 @@ actually get through, and signed-in cookies risk the account.
 This is the main reason tier 3 is last rather than second: paying a transcript
 provider ~$0.006 to reach a caption track is both cheaper and far less fragile
 than maintaining a download workaround. The terms-of-service implications are
-covered in the architecture document (hours 8-9).
+covered in [the architecture document](docs/ARCHITECTURE.md), section 7.
 
 ## Summary, key points and Q&A
 
@@ -340,16 +347,23 @@ module plus a registry entry, never a change to the chain logic -- see
 
 ## Known limitations
 
-- **Tier 3 has never produced a transcript end to end.** The chunking arithmetic
-  is unit-tested and the ASR backends are written against verified API specs,
-  but the audio download path has not completed a run here -- YouTube has been
-  bot-gating this host. It is the one unproven claim in the design.
-- **The test matrix is incomplete.** 2 of 7 YouSumm samples have verified
-  results; 3 genuinely have no captions and need tier 3; the rest were blocked.
-  `output/comparison.md` holds what exists.
-- **"Captions not ready yet."** YouSumm queues these and notifies up to 24 hours
-  later. The chain currently falls through to speech recognition instead; a
-  retry-later status is the better answer and is not implemented.
+- **Tier 3 has been proven once, on one video.** It transcribed a video with no
+  caption track end to end -- captions, yt-dlp and the transcript API all
+  failed, and `local:faster-whisper` returned 49 English segments
+  (`output/ours/archive/`). The hosted ASR backends are still written against
+  verified API specs rather than exercised, and no long video has gone through
+  tier 3's chunking path for real.
+- **"Captions not ready yet" falls through to speech recognition.** YouSumm
+  queues these and notifies up to 24 hours later; a retry-later status is the
+  better answer and is not implemented. This is no longer hypothetical: the
+  no-captions sample above had auto-generated captions published by YouTube
+  roughly 40 minutes later, and the next run served it from tier 1 in 3.6s. We
+  paid for speech recognition that waiting would have made free.
+- **Caption availability moves under you.** Tier 1 was bot-gating this host
+  earlier in the day and serving captions freely by evening, and one sample
+  gained a caption track mid-session. Any single run of the test matrix is a
+  snapshot; `comparison.md` marks cached rows and lists superseded runs for
+  exactly this reason.
 - **Non-speech filtering is heuristic.** It keys on bracketed tags and music
   glyphs, so an ASR backend that emits hallucinated words over music would pass
   the check. Audio-level voice activity detection would be the robust fix.

@@ -1,0 +1,363 @@
+{
+  "video": {
+    "video_id": "-nDBEFGPwgo",
+    "url": "https://www.youtube.com/watch?v=-nDBEFGPwgo",
+    "title": "without subtitles",
+    "channel": "Mariam Haitham",
+    "duration_s": 316.0,
+    "is_live": false
+  },
+  "transcript": {
+    "video_id": "-nDBEFGPwgo",
+    "language": "en",
+    "source": "speech_recognition",
+    "provider": "local:faster-whisper",
+    "is_generated": true,
+    "provenance": "auto-generated",
+    "segment_count": 49,
+    "covered_s": 314.55,
+    "cost_usd": 0.0,
+    "segments": [
+      {
+        "start": 0.94,
+        "duration": 7.28,
+        "timestamp": "0:00",
+        "text": "At Liwa Festival, Anna buys dates from Salem, a farmer in Adhufra."
+      },
+      {
+        "start": 8.22,
+        "duration": 2.0,
+        "timestamp": "0:08",
+        "text": "This is a real problem in Adhufra."
+      },
+      {
+        "start": 10.22,
+        "duration": 4.0,
+        "timestamp": "0:10",
+        "text": "When the festival ends, farmers and visitors lose touch."
+      },
+      {
+        "start": 14.22,
+        "duration": 4.0,
+        "timestamp": "0:14",
+        "text": "Salem speaks the Emirati dialect on WhatsApp, and Anna reads English."
+      },
+      {
+        "start": 18.22,
+        "duration": 3.0,
+        "timestamp": "0:18",
+        "text": "Nakhlati connects them all year."
+      },
+      {
+        "start": 21.22,
+        "duration": 4.0,
+        "timestamp": "0:21",
+        "text": "At Liwa Festival, Anna scans the farm's token."
+      },
+      {
+        "start": 25.22,
+        "duration": 2.0,
+        "timestamp": "0:25",
+        "text": "The farm's page opens."
+      },
+      {
+        "start": 27.22,
+        "duration": 3.0,
+        "timestamp": "0:27",
+        "text": "One tap, and she follows the family."
+      },
+      {
+        "start": 30.22,
+        "duration": 6.0,
+        "timestamp": "0:30",
+        "text": "Back on his farm, Salem records a voice note for the people following his family."
+      },
+      {
+        "start": 42.22,
+        "duration": 3.0,
+        "timestamp": "0:42",
+        "text": "His update appears directly in Anna's app."
+      },
+      {
+        "start": 45.22,
+        "duration": 4.0,
+        "timestamp": "0:45",
+        "text": "In July, Salem has harvest news for Anna."
+      },
+      {
+        "start": 54.22,
+        "duration": 3.0,
+        "timestamp": "0:54",
+        "text": "His voice note becomes a harvest update in the app,"
+      },
+      {
+        "start": 57.22,
+        "duration": 3.0,
+        "timestamp": "0:57",
+        "text": "with the dates, ripeness, and timing."
+      },
+      {
+        "start": 60.22,
+        "duration": 5.0,
+        "timestamp": "1:00",
+        "text": "Every follower hears it in their own language, and even their own dialect."
+      },
+      {
+        "start": 65.22,
+        "duration": 2.0,
+        "timestamp": "1:05",
+        "text": "For Anna, that is English."
+      },
+      {
+        "start": 67.22,
+        "duration": 4.0,
+        "timestamp": "1:07",
+        "text": "The barhi is ripe this week, and there is plenty."
+      },
+      {
+        "start": 71.22,
+        "duration": 105.33,
+        "timestamp": "1:11",
+        "text": "Along the Adhufra coast, four plants turn seawater into freshwater."
+      },
+      {
+        "start": 176.55,
+        "duration": 3.0,
+        "timestamp": "2:56",
+        "text": "Let's look inside Mirfa too."
+      },
+      {
+        "start": 179.55,
+        "duration": 3.0,
+        "timestamp": "2:59",
+        "text": "Under pressure, water passes through a membrane."
+      },
+      {
+        "start": 182.55,
+        "duration": 2.0,
+        "timestamp": "3:02",
+        "text": "The salt stays behind."
+      },
+      {
+        "start": 184.55,
+        "duration": 3.0,
+        "timestamp": "3:04",
+        "text": "40% becomes freshwater."
+      },
+      {
+        "start": 187.55,
+        "duration": 4.0,
+        "timestamp": "3:07",
+        "text": "The other 60% leaves as concentrated brine."
+      },
+      {
+        "start": 191.55,
+        "duration": 2.0,
+        "timestamp": "3:11",
+        "text": "Where does that brine go?"
+      },
+      {
+        "start": 193.55,
+        "duration": 5.0,
+        "timestamp": "3:13",
+        "text": "Back to the sea, into evaporation ponds, or into the soil."
+      },
+      {
+        "start": 198.55,
+        "duration": 7.0,
+        "timestamp": "3:18",
+        "text": "As salt builds up, it can damage marine habitats and make it harder for crops to grow."
+      },
+      {
+        "start": 205.55,
+        "duration": 5.0,
+        "timestamp": "3:25",
+        "text": "Inland around 8,000 farms in Adhufra draw water from wells."
+      },
+      {
+        "start": 210.55,
+        "duration": 3.0,
+        "timestamp": "3:30",
+        "text": "Each dot represents 10 farms."
+      },
+      {
+        "start": 213.55,
+        "duration": 4.0,
+        "timestamp": "3:33",
+        "text": "As the water gets saltier, fewer crops can survive."
+      },
+      {
+        "start": 217.55,
+        "duration": 6.0,
+        "timestamp": "3:37",
+        "text": "In our regional estimate, 99% face limits on what they can grow."
+      },
+      {
+        "start": 223.55,
+        "duration": 3.0,
+        "timestamp": "3:43",
+        "text": "What if we could put that saltwater to work?"
+      },
+      {
+        "start": 226.55,
+        "duration": 5.0,
+        "timestamp": "3:46",
+        "text": "Hallow cycle routes water according to how much salt it carries."
+      },
+      {
+        "start": 231.55,
+        "duration": 4.0,
+        "timestamp": "3:51",
+        "text": "The freshest water goes to the date palms first."
+      },
+      {
+        "start": 235.55,
+        "duration": 6.0,
+        "timestamp": "3:55",
+        "text": "The runoff feeds salicornia, a crop that thrives in salty water."
+      },
+      {
+        "start": 241.55,
+        "duration": 5.0,
+        "timestamp": "4:01",
+        "text": "In the next pond, brine shrimp grow in even saltier water."
+      },
+      {
+        "start": 246.55,
+        "duration": 2.0,
+        "timestamp": "4:06",
+        "text": "We can sell them as fish feed."
+      },
+      {
+        "start": 248.55,
+        "duration": 6.0,
+        "timestamp": "4:08",
+        "text": "The sun evaporates the remaining water, leaving salt ready to harvest."
+      },
+      {
+        "start": 254.55,
+        "duration": 5.0,
+        "timestamp": "4:14",
+        "text": "We collect the salt instead of letting it build up in the soil."
+      },
+      {
+        "start": 259.55,
+        "duration": 2.0,
+        "timestamp": "4:19",
+        "text": "What could that harvest earn?"
+      },
+      {
+        "start": 261.55,
+        "duration": 5.0,
+        "timestamp": "4:21",
+        "text": "Our model starts with $25,000 in annual sales per farm."
+      },
+      {
+        "start": 266.55,
+        "duration": 7.0,
+        "timestamp": "4:26",
+        "text": "50 farms sharing infrastructure could bring in one and a quarter million dollars a year."
+      },
+      {
+        "start": 273.55,
+        "duration": 8.0,
+        "timestamp": "4:33",
+        "text": "Across 8,000 farms, that would mean $200 million in potential annual sales."
+      },
+      {
+        "start": 281.55,
+        "duration": 4.0,
+        "timestamp": "4:41",
+        "text": "The first tank holds three pumps and a salinity probe."
+      },
+      {
+        "start": 285.55,
+        "duration": 6.0,
+        "timestamp": "4:45",
+        "text": "With each spoonful of salt, the probe measures the changing concentration."
+      },
+      {
+        "start": 291.55,
+        "duration": 3.0,
+        "timestamp": "4:51",
+        "text": "The display shows the demo target."
+      },
+      {
+        "start": 294.55,
+        "duration": 3.0,
+        "timestamp": "4:54",
+        "text": "Here, the controller selects salicornia."
+      },
+      {
+        "start": 297.55,
+        "duration": 4.0,
+        "timestamp": "4:57",
+        "text": "A relay switches on the selected pump."
+      },
+      {
+        "start": 301.55,
+        "duration": 3.0,
+        "timestamp": "5:01",
+        "text": "Saltier water goes to the brine shrimp."
+      },
+      {
+        "start": 304.55,
+        "duration": 6.0,
+        "timestamp": "5:04",
+        "text": "The saltiest water goes to the last tank, where it evaporates and leaves salt behind."
+      },
+      {
+        "start": 310.55,
+        "duration": 4.0,
+        "timestamp": "5:10",
+        "text": "Brine is a crop we haven't harvested yet."
+      }
+    ]
+  },
+  "attempts": [
+    {
+      "source": "youtube_captions",
+      "outcome": "failed",
+      "elapsed_s": 11.746,
+      "cost_usd": 0.0,
+      "error_code": "captions_unavailable",
+      "detail": "No usable caption track is published for this video."
+    },
+    {
+      "source": "ytdlp_captions",
+      "outcome": "failed",
+      "elapsed_s": 3.677,
+      "cost_usd": 0.0,
+      "error_code": "captions_unavailable",
+      "detail": "yt-dlp found no caption track for the requested languages"
+    },
+    {
+      "source": "supadata",
+      "outcome": "failed",
+      "elapsed_s": 8.942,
+      "cost_usd": 0.0,
+      "error_code": "provider_error",
+      "detail": "Supadata error 206: Transcript Unavailable"
+    },
+    {
+      "source": "speech_recognition",
+      "outcome": "success",
+      "elapsed_s": 42.458,
+      "cost_usd": 0.0,
+      "error_code": null,
+      "detail": "49 segments in en"
+    }
+  ],
+  "elapsed_s": 76.928,
+  "cost_usd": 0.0,
+  "cache_hit": false,
+  "summary": null,
+  "summary_error": null,
+  "processed": true,
+  "language": "en",
+  "source": "speech_recognition via local:faster-whisper",
+  "error_code": null,
+  "error": null,
+  "run_at": "2026-12-23T22:08:20+04:00",
+  "recovered_from": "transcript cache (.cache/transcripts/-nDBEFGPwgo.en.json)"
+}

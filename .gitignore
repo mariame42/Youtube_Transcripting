@@ -33,6 +33,18 @@ out/
 output/*
 !output/comparison.md
 
+# The archive is the exception to "raw per-video JSON stays ignored". It holds
+# superseded runs -- the only surviving evidence for a tier that fired once and
+# then stopped being needed, which README.md cites by path. A reference to a
+# file git never ships is worse than no reference at all. Each level has to be
+# re-included explicitly before the one below it can be, because git does not
+# descend into an excluded directory.
+!output/ours/
+output/ours/*
+!output/ours/archive/
+output/ours/archive/*
+!output/ours/archive/*.json
+
 # ---------------------------------------------------------------------------
 # Python / uv
 #

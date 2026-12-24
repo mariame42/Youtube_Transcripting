@@ -39,8 +39,13 @@ h2 { font-size: 11pt; margin: 3.5mm 0 1.5mm; padding-top: 1.5mm;
 h3 { font-size: 9.5pt; margin: 2.5mm 0 1mm; break-after: avoid; }
 p { margin: 0 0 1.6mm; text-align: justify; }
 hr { display: none; }
+/* Tables break across pages rather than being kept whole: a table taller than
+   one page cannot be kept whole anyway, and trying leaves an empty page ahead
+   of it and an orphan row behind. Rows stay intact and the header repeats. */
 table { border-collapse: collapse; width: 100%; font-size: 7.7pt;
-        margin: 1.5mm 0 2.5mm; break-inside: avoid; }
+        margin: 1.5mm 0 2.5mm; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
 th, td { border: 0.5pt solid #bbb; padding: 0.8mm 1.3mm;
          text-align: left; vertical-align: top; }
 th { background: #f0f0f0; font-weight: bold; }
