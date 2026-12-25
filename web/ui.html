@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube transcript</title>
+  <style>
+    :root { font-family: sans-serif; color: #1b1b1b; background: #fff; }
+    body { max-width: 860px; margin: 24px auto; padding: 0 16px; background: #fff; }
+    input, select, button { background: #fff; color: #1b1b1b; }
+    h1 { font-size: 1.3rem; margin: 0 0 16px; }
+    form, .card { border: 1px solid #ddd; padding: 12px; margin-bottom: 12px; }
+    label { display: block; margin: 8px 0 4px; font-size: 0.9rem; }
+    input, select, button { font: inherit; padding: 6px 8px; }
+    input[type="url"], select { width: 100%; box-sizing: border-box; }
+    .row { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 12px; align-items: end; }
+    @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+    button { cursor: pointer; margin-top: 12px; }
+    .muted { color: #555; }
+    .error { color: #a40000; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #ddd; padding: 6px; text-align: left; font-size: 0.9rem; }
+    .seg { margin: 0 0 6px; }
+    .ts { color: #555; margin-right: 8px; }
+    [dir="rtl"] .ts { margin-right: 0; margin-left: 8px; }
+    ul { padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <h1>YouTube transcript and summary</h1>
+
+  <form id="form">
+    <label for="url">YouTube link</label>
+    <input id="url" type="url" placeholder="https://youtu.be/VIDEO_ID" required>
+
+    <div class="row">
+      <div>
+        <label for="lang">Language</label>
+        <select id="lang">
+          <option value="en">English</option>
+          <option value="ar">Arabic</option>
+        </select>
+      </div>
+      <div>
+        <label for="method">Transcript method</label>
+        <select id="method"></select>
+      </div>
+      <div>
+        <label for="model">Summary model</label>
+        <select id="model"></select>
+      </div>
+    </div>
+
+    <button type="submit" id="go">Process</button>
+    <button type="button" id="logBtn">Show all logs</button>
+  </form>
+
+  <p id="status" class="muted"></p>
+  <div id="result"></div>
+  <div id="log" hidden></div>
+
+  <script>
+    const form = document.getElementById("form");
+    const statusEl = document.getElementById("status");
+    const resultEl = document.getElementById("result");
+    const logEl = document.getElementById("log");
+    const logBtn = document.getElementById("logBtn");
+    let lastReport = null;
+    let timer = null;
+    const methodLabels = {
+      auto: "Auto: try methods in order",
+      youtube_captions: "YouTube captions via youtube-transcript-api",
+      ytdlp_captions: "YouTube captions via yt-dlp",
+      supadata: "Supadata transcript API",
+      speech_recognition: "Speech recognition (audio to text)"
+    };
+
+    async function loadOptions() {
+      const res = await fetch("/api/options");
+      const data = await res.json();
+      fillSelect("method", data.methods.map(m => [m.id, m.label]));
+      if (data.models.length) {
+        fillSelect("model", [["auto", "Auto: try models in order"], ...data.models.map(m => [m, modelLabel(m)])]);
+      } else {
+        fillSelect("model", [["", "Summary unavailable"]]);
+        document.getElementById("model").disabled = true;
+      }
+    }
+
+    function modelLabel(id) {
+      const names = {
+        "qwen/qwen4-35b-a3b": "Qwen",
+        "deepseek/deepseek-v4.1-flash-1214": "DeepSeek",
+        "google/gemini-2.5-flash-lite": "Gemini Flash Lite"
+      };
+      return names[id] || id;
+    }
+
+    function fillSelect(id, pairs) {
+      const el = document.getElementById(id);
+      el.innerHTML = pairs.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+    }
+
+    function money(n) {
+      return "$" + Number(n || 0).toFixed(5);
+    }
+
+    function escapeHtml(text) {
+      return String(text ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function chosenMethod(report) {
+      const attempts = report.attempts || [];
+      const win = attempts.find(a => a.outcome === "success");
+      if (win && methodLabels[win.source]) return methodLabels[win.source];
+      const t = report.transcript || {};
+      return t.provider || t.source || "-";
+    }
+
+    function chosenModel(report) {
+      const provider = String((report.summary || {}).provider || "");
+      const id = provider.replace(/^openrouter:/, "");
+      return id ? modelLabel(id) : "-";
+    }
+
+    function chosenMethodFromLog(entry) {
+      const attempts = entry.attempts || [];
+      const win = attempts.find(a => a.outcome === "success");
+      if (win && methodLabels[win.source]) return methodLabels[win.source];
+      return entry.source || "-";
+    }
+
+    function renderLogs(logs) {
+      if (!logs.length) {
+        logEl.innerHTML = `<div class="card muted">No saved logs yet.</div>`;
+        return;
+      }
+      const rows = logs.slice().reverse().map(entry => `
+        <tr>
+          <td>${escapeHtml(entry.saved_at || "")}</td>
+          <td>${escapeHtml(entry.url || "")}</td>
+          <td>${escapeHtml(entry.lang || "")}</td>
+          <td>${escapeHtml(methodLabels[entry.method] || entry.method || "")}</td>
+          <td>${escapeHtml(chosenMethodFromLog(entry))}</td>
+          <td>${escapeHtml(entry.error || "")}</td>
+          <td>${entry.ok ? "ok" : "failed"}</td>
+          <td>${Number(entry.elapsed_s || 0).toFixed(2)}s</td>
+          <td>${money(entry.cost_usd)}</td>
+        </tr>`).join("");
+      logEl.innerHTML = `
+        <div class="card">
+          <strong>All saved logs</strong>
+          <p class="muted">Saved in logs/runs.json and kept after restarts.</p>
+          <table>
+            <thead><tr><th>When</th><th>URL</th><th>Lang</th><th>Requested</th><th>Method used</th><th>Error</th><th>Result</th><th>Time</th><th>Cost</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    }
+
+    async function showAllLogs() {
+      const res = await fetch("/api/logs");
+      const data = await res.json();
+      renderLogs(data.logs || []);
+      logEl.hidden = false;
+      logBtn.textContent = "Hide logs";
+    }
+
+    function renderResult(report) {
+      const lang = document.getElementById("lang").value;
+      const summaryDir = lang === "ar" ? "rtl" : "ltr";
+      const transcriptDir = String((report.transcript || {}).language || "").startsWith("ar") ? "rtl" : "ltr";
+      if (!report.ok) {
+        const attempts = (report.attempts || []).map(a =>
+          `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(a.outcome)}${a.detail ? " — " + escapeHtml(a.detail) : ""}</li>`
+        ).join("");
+        resultEl.innerHTML = `<div class="card error">${escapeHtml(report.error || "Failed")}${attempts ? `<ul>${attempts}</ul>` : ""}</div>`;
+        return;
+      }
+      const t = report.transcript || {};
+      const segs = (t.segments || []).map(s =>
+        `<p class="seg"><span class="ts">[${escapeHtml(s.timestamp)}]</span>${escapeHtml(s.text)}</p>`
+      ).join("");
+      let summaryHtml = "";
+      if (report.summary) {
+        const s = report.summary;
+        const points = (s.key_points || []).map(p =>
+          `<li><span class="ts">[${escapeHtml(p.timestamp)}]</span>${escapeHtml(p.point)}</li>`
+        ).join("");
+        const questions = (s.questions || []).map(q =>
+          `<li><strong>${escapeHtml(q.question)}</strong><br>${escapeHtml(q.answer)}</li>`
+        ).join("");
+        summaryHtml = `
+          <div class="card" dir="${summaryDir}">
+            <h2>${escapeHtml(s.title || "Summary")}</h2>
+            <p>${escapeHtml(s.summary)}</p>
+            <h3>Key points</h3>
+            <ul>${points}</ul>
+            <h3>Q&A</h3>
+            <ul>${questions}</ul>
+          </div>`;
+      } else if (report.summary_error) {
+        summaryHtml = `<div class="card error">Summary: ${escapeHtml(report.summary_error)}</div>`;
+      }
+      const attempts = (report.attempts || []).map(a =>
+        `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(a.outcome)}${a.detail ? " — " + escapeHtml(a.detail) : ""}</li>`
+      ).join("");
+      resultEl.innerHTML = `
+        <div class="card">
+          Time: ${Number(report.elapsed_s || 0).toFixed(2)}s
+          · Cost: ${money(report.cost_usd)}<br>
+          Method used: <strong>${escapeHtml(chosenMethod(report))}</strong><br>
+          Summary model used: <strong>${escapeHtml(chosenModel(report))}</strong>
+          ${report.cache_hit ? "<br>Loaded from cache" : ""}
+          ${attempts ? `<ul>${attempts}</ul>` : ""}
+        </div>
+        <div class="card" dir="${transcriptDir}">
+          <h2>Transcript</h2>
+          ${segs || "<p class='muted'>No segments</p>"}
+        </div>
+        ${summaryHtml}`;
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      resultEl.innerHTML = "";
+      logEl.hidden = true;
+      logBtn.textContent = "Show all logs";
+      const started = Date.now();
+      statusEl.textContent = "Processing... 0.0s";
+      timer = setInterval(() => {
+        statusEl.textContent = "Processing... " + ((Date.now() - started) / 1000).toFixed(1) + "s";
+      }, 200);
+
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: document.getElementById("url").value,
+            lang: document.getElementById("lang").value,
+            method: document.getElementById("method").value,
+            model: document.getElementById("model").value
+          })
+        });
+        lastReport = await res.json();
+        const took = lastReport.elapsed_s ?? ((Date.now() - started) / 1000);
+        statusEl.textContent = (lastReport.ok ? "Done" : "Failed") + " in " + Number(took).toFixed(2) + "s";
+        renderResult(lastReport);
+        if (!logEl.hidden) await showAllLogs();
+      } catch (err) {
+        statusEl.textContent = "Failed";
+        resultEl.innerHTML = `<div class="card error">${escapeHtml(err.message)}</div>`;
+      } finally {
+        clearInterval(timer);
+      }
+    });
+
+    logBtn.addEventListener("click", async () => {
+      if (!logEl.hidden) {
+        logEl.hidden = true;
+        logBtn.textContent = "Show all logs";
+        return;
+      }
+      await showAllLogs();
+    });
+
+    loadOptions();
+  </script>
+</body>
+</html>

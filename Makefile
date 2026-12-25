@@ -16,7 +16,7 @@ OUT_LANG ?= en
 SHAPE_ARABIC := $(if $(filter ar,$(OUT_LANG)),--shape-arabic,)
 
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format check run summarize resummarize clean
+.PHONY: help install install-asr test lint format check run summarize resummarize ui clean
 
 help: ## Show this help
 	@echo "YouTube transcript pipeline"
@@ -26,7 +26,9 @@ help: ## Show this help
 	@echo
 	@echo "Variables:  URL=<url|id>  FILE=<saved run>  OUT_LANG=en|ar"
 	@echo
+	@echo "  make install-asr"
 	@echo "  make summarize URL=https://youtu.be/VIDEO_ID OUT_LANG=ar"
+	@echo "  make ui"
 	@echo
 	@echo "Extra install options, cache control, the test matrix and all"
 	@echo "settings are in DEVELOPER.md."
@@ -35,16 +37,20 @@ install: ## Create .venv and install everything needed to run
 	$(UV) sync
 	@test -f .env || { cp .env.example .env && echo "Created .env -- add your API keys"; }
 
+install-asr: ## Install local Whisper for speech-to-text with no API key
+	$(UV) sync --group local-asr
+	@echo "Local Whisper is installed. The first speech-to-text run downloads the model (~0.5 GB)."
+
 test: ## Run the test suite (offline, no network)
 	$(UV) run pytest
 
 lint: ## Check formatting and lint rules
-	$(UV) run ruff check youtube_summarizer tests
-	$(UV) run ruff format --check youtube_summarizer tests
+	$(UV) run ruff check youtube_summarizer web tests
+	$(UV) run ruff format --check youtube_summarizer web tests
 
 format: ## Apply formatting and auto-fixable lint rules
-	$(UV) run ruff check --fix youtube_summarizer tests
-	$(UV) run ruff format youtube_summarizer tests
+	$(UV) run ruff check --fix youtube_summarizer web tests
+	$(UV) run ruff format youtube_summarizer web tests
 
 check: ## Report which tiers and keys are live (contacts nothing)
 	$(UV) run youtube-summarizer --check
@@ -76,6 +82,9 @@ ifndef FILE
 endif
 	$(UV) run youtube-summarizer --from-transcript "$(FILE)" --lang $(OUT_LANG) \
 		--summary-only $(SHAPE_ARABIC)
+
+ui: ## Open the local web UI: make ui
+	$(UV) run python -m web
 
 # Leaves .cache alone: those transcripts cost real API calls, and wiping them as
 # a side effect of clearing __pycache__ is a foot-gun. Use `--clear-cache`.
