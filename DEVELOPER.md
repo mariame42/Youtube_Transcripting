@@ -210,7 +210,7 @@ the full list is below. **All have working defaults.**
 | `SUMMARY_MODELS` | `qwen/qwen4-35b-a3b,deepseek/…,google/gemini-2.5-flash-lite` | Preference order |
 | `SUMMARY_PROVIDER` | `openrouter` | |
 | `SUMMARY_TEMPERATURE` | `0.2` | |
-| `SUMMARY_MAX_OUTPUT_TOKENS` | `4000` | |
+| `SUMMARY_MAX_OUTPUT_TOKENS` | `8000` | Raised from 4000 so reasoning models do not cut the JSON off |
 | `SUMMARY_MAX_TRANSCRIPT_CHARS` | `400000` | Guard, not routine chunking — every model has ≥1M context |
 | `SUMMARY_REQUEST_TIMEOUT_S` | `180` | |
 | `SUMMARY_MAX_RETRIES` | `2` | |

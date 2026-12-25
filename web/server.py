@@ -63,6 +63,19 @@ def speech_engine_id(config: Config, provider: str) -> str:
     return _DEFAULT_ENGINE_IDS[provider]
 
 
+def method_sources(config: Config, method: str) -> list:
+    """The sources that run for ``method``; pins the speech engine in ``config``."""
+    if method in SPEECH_ENGINES:
+        engine = speech_engine_id(config, SPEECH_ENGINES[method])
+        config.asr.backends = [engine]
+        config.asr.arabic_backends = [engine]
+    sources = build_chain(config)
+    if method == "auto":
+        return sources
+    source_name = "speech_recognition" if method in SPEECH_ENGINES else method
+    return [source for source in sources if source.name == source_name]
+
+
 def how_to_enable(reason: str) -> str:
     """A setup reason plus the step that fixes it."""
     if reason.endswith("is not set"):
@@ -109,6 +122,8 @@ def available_options(config: Config | None = None) -> dict:
         "methods": methods,
         "models": models,
         "summary_available": bool(models),
+        "judge_available": bool(models),
+        "judge_model": config.summary.judge_model,
     }
 
 
@@ -404,15 +419,7 @@ def _run_job(
     if model and model != "auto":
         config.summary.models = [model]
 
-    if method in SPEECH_ENGINES:
-        engine = speech_engine_id(config, SPEECH_ENGINES[method])
-        config.asr.backends = [engine]
-        config.asr.arabic_backends = [engine]
-
-    sources = build_chain(config)
-    if method != "auto":
-        source_name = "speech_recognition" if method in SPEECH_ENGINES else method
-        sources = [source for source in sources if source.name == source_name]
+    sources = method_sources(config, method)
 
     started = time.monotonic()
     pipeline = TranscriptPipeline(config=config, sources=sources)
@@ -525,11 +532,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/progress":
             self._json(200, current_progress())
             return
+        if path == "/api/analyses":
+            from analysis import store
+
+            self._json(200, {"analyses": store.list_reports()})
+            return
+        if path.startswith("/api/analyses/"):
+            from analysis import store
+
+            report = store.load(path.removeprefix("/api/analyses/"))
+            if report is None:
+                self._json(404, {"error": "No saved analysis with that id"})
+            else:
+                self._json(200, report)
+            return
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        if path not in {"/api/run", "/api/run/stream"}:
+        if path not in {"/api/run", "/api/run/stream", "/api/analyze/stream"}:
             self._json(404, {"error": "not found"})
             return
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -540,6 +561,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/run/stream":
             self._stream(payload)
+            return
+        if path == "/api/analyze/stream":
+            self._analyze(payload)
             return
         try:
             report = run_job(payload)
@@ -554,7 +578,28 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, report)
 
     def _stream(self, payload: dict) -> None:
-        """Server-sent events: one ``data:`` line per pipeline event."""
+        send = self._open_event_stream()
+        try:
+            report = run_job_stream(payload, send)
+        except Exception:  # noqa: BLE001 - UI must report, not crash
+            logger.exception("UI stream run failed")
+            report = {"ok": False, "error": "Could not finish this run. Try again.", "attempts": []}
+            send("done", report)
+        if payload.get("url"):
+            append_log(report, payload)
+
+    def _analyze(self, payload: dict) -> None:
+        from analysis.runner import run_analysis
+
+        send = self._open_event_stream()
+        try:
+            run_analysis(payload, send)
+        except Exception:  # noqa: BLE001 - UI must report, not crash
+            logger.exception("Analysis failed")
+            send("done", {"error": "Could not finish this analysis. Try again."})
+
+    def _open_event_stream(self) -> Callable[[str, dict], None]:
+        """Server-sent events: one ``data:`` line per event, sent at once."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -574,17 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(f"data: {body}\n\n".encode())
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
-                    # The page went away; finish the run so it is still logged.
+                    # The page went away; finish the run so it is still saved.
                     connected = False
 
-        try:
-            report = run_job_stream(payload, send)
-        except Exception:  # noqa: BLE001 - UI must report, not crash
-            logger.exception("UI stream run failed")
-            report = {"ok": False, "error": "Could not finish this run. Try again.", "attempts": []}
-            send("done", report)
-        if payload.get("url"):
-            append_log(report, payload)
+        return send
 
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

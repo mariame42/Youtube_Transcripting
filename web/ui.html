@@ -62,11 +62,59 @@
     .samples a { color: #1b1b1b; }
     .samples button.link { margin: 0; padding: 0; border: 0; background: none; color: #1b1b1b; text-decoration: underline; font-size: inherit; white-space: nowrap; }
     .samples td.link { white-space: nowrap; }
+
+    .tabs { display: flex; gap: 4px; border-bottom: 1px solid #ddd; margin-bottom: 12px; }
+    .tabs button { margin: 0; border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; background: none; padding: 8px 14px; }
+    .tabs button[aria-selected="true"] { border-color: #ddd; background: #fff; font-weight: 600; margin-bottom: -1px; }
+    #cmpForm .row { grid-template-columns: 1fr 160px; }
+    .checkgroups { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+    @media (max-width: 700px) { .checkgroups, #cmpForm .row { grid-template-columns: 1fr; } }
+    fieldset { border: 1px solid #ddd; padding: 6px 12px 10px; margin: 0; }
+    legend { font-size: 0.9rem; padding: 0 4px; }
+    .checks label { display: flex; gap: 8px; align-items: baseline; margin: 6px 0 0; }
+    .checks label.unavailable { color: #999; }
+    .checks .why { font-size: 0.78rem; }
+
+    /* Charts are plain bars: the numbers are few, and a library would be the
+       only thing on the page loaded from the internet. */
+    .chart { display: grid; grid-template-columns: minmax(140px, 220px) 1fr auto; gap: 6px 12px; align-items: center; }
+    .chart .wide { grid-column: span 2; }
+    .chart .name { font-size: 0.85rem; }
+    .chart .track { position: relative; height: 22px; background: #f2f2f2; border-radius: 3px; }
+    .chart .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+    .fill.total { background: #9ec5e8; }
+    .fill.first { background: #1f5f99; }
+    .chart .value { font-size: 0.8rem; white-space: nowrap; }
+    .chart .row-best .track { outline: 2px solid #2e7d32; outline-offset: 1px; }
+    .chart .failed { color: #a40000; font-size: 0.85rem; }
+    .legend { display: flex; gap: 16px; font-size: 0.78rem; color: #555; margin: 8px 0 0; }
+    .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; background: var(--swatch); }
+    .badge { display: inline-block; font-size: 0.72rem; padding: 1px 6px; border-radius: 10px; margin-left: 6px; border: 1px solid #ccc; color: #555; white-space: nowrap; }
+    .badge.good { border-color: #2e7d32; color: #2e7d32; }
+    .badge.best { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+    .badge.bad { border-color: #a40000; color: #a40000; }
+    .fill.score-high { background: #2e7d32; }
+    .fill.score-mid { background: #f9a825; }
+    .fill.score-low { background: #c62828; }
+    .chart .score-value { font-weight: 600; }
+    .reasons { grid-column: 2 / span 2; font-size: 0.8rem; color: #444; margin: -2px 0 6px; }
+    .criteria { color: #666; }
+    details.cmp-card { border: 1px solid #ddd; margin-bottom: 8px; }
+    details.cmp-card > summary { cursor: pointer; padding: 8px 12px; font-weight: 600; }
+    details.cmp-card > div { padding: 0 12px 12px; max-height: 420px; overflow-y: auto; }
+    .card h2 { font-size: 1.05rem; margin: 0 0 10px; }
+    .card h2 .muted { font-weight: normal; font-size: 0.85rem; }
   </style>
 </head>
 <body>
   <h1>YouTube transcript and summary</h1>
 
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tabBtnTranscript" aria-selected="true" aria-controls="tabTranscript">Get transcript</button>
+    <button type="button" role="tab" id="tabBtnCompare" aria-selected="false" aria-controls="tabCompare">Compare methods</button>
+  </div>
+
+  <div id="tabTranscript" role="tabpanel" aria-labelledby="tabBtnTranscript">
   <form id="form">
     <label for="url">YouTube link</label>
     <input id="url" type="url" placeholder="https://youtu.be/VIDEO_ID" required>
@@ -181,6 +229,45 @@
   <p id="status" class="muted"></p>
   <div id="result"></div>
   <div id="log" hidden></div>
+  </div>
+
+  <div id="tabCompare" role="tabpanel" aria-labelledby="tabBtnCompare" hidden>
+    <form id="cmpForm">
+      <p class="hint">Runs the link through every ticked method, one after another and without the cache, so the times are measured fresh. The best transcript then goes to every ticked summary model.</p>
+      <div class="row">
+        <div class="span2">
+          <label for="cmpUrl">YouTube link</label>
+          <input id="cmpUrl" type="url" placeholder="https://youtu.be/VIDEO_ID" required>
+        </div>
+        <div>
+          <label for="cmpLang">Language</label>
+          <select id="cmpLang">
+            <option value="en">English</option>
+            <option value="ar">Arabic</option>
+          </select>
+        </div>
+      </div>
+      <div class="checkgroups">
+        <fieldset>
+          <legend>Transcript methods</legend>
+          <div id="cmpMethods" class="checks"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Summary models</legend>
+          <div id="cmpModels" class="checks"></div>
+        </fieldset>
+      </div>
+      <p class="hint" id="cmpJudge"></p>
+      <div class="actions">
+        <button type="submit" id="cmpGo" class="primary">Compare</button>
+        <span class="spacer"></span>
+        <button type="button" id="cmpPastBtn" aria-expanded="false" aria-controls="cmpPast">Show past analyses</button>
+      </div>
+    </form>
+    <div id="cmpPast" class="card" hidden></div>
+    <p id="cmpStatus" class="muted"></p>
+    <div id="cmpResult"></div>
+  </div>
 
   <script>
     const form = document.getElementById("form");
@@ -242,7 +329,8 @@
       const names = {
         "qwen/qwen4-35b-a3b": "Qwen",
         "deepseek/deepseek-v4.1-flash-1214": "DeepSeek",
-        "google/gemini-2.5-flash-lite": "Gemini Flash Lite"
+        "google/gemini-2.5-flash-lite": "Gemini Flash Lite",
+        "google/gemini-3.1-pro-preview": "Gemini 3.1 Pro"
       };
       return names[id] || id;
     }
@@ -683,6 +771,391 @@
     setSamplesVisible(localStorage.getItem("showSamples") !== "0");
 
     loadOptions();
+  </script>
+
+  <script>
+    /* Compare methods: one link through every ticked method and model. */
+    const cmpForm = document.getElementById("cmpForm");
+    const cmpStatus = document.getElementById("cmpStatus");
+    const cmpResult = document.getElementById("cmpResult");
+    const cmpPast = document.getElementById("cmpPast");
+    const cmpPastBtn = document.getElementById("cmpPastBtn");
+    const cmpGo = document.getElementById("cmpGo");
+
+    function showTab(name) {
+      const compare = name === "compare";
+      document.getElementById("tabTranscript").hidden = compare;
+      document.getElementById("tabCompare").hidden = !compare;
+      document.getElementById("tabBtnTranscript").setAttribute("aria-selected", compare ? "false" : "true");
+      document.getElementById("tabBtnCompare").setAttribute("aria-selected", compare ? "true" : "false");
+      history.replaceState(null, "", compare ? "#compare" : "#");
+    }
+    document.getElementById("tabBtnTranscript").addEventListener("click", () => showTab("transcript"));
+    document.getElementById("tabBtnCompare").addEventListener("click", () => showTab("compare"));
+    if (location.hash === "#compare") showTab("compare");
+
+    async function loadCompareOptions() {
+      const data = await (await fetch("/api/options")).json();
+      document.getElementById("cmpMethods").innerHTML = data.methods
+        .filter(m => m.id !== "auto")
+        .map(m => m.available
+          ? `<label><input type="checkbox" name="method" value="${escapeHtml(m.id)}" checked> ${escapeHtml(m.label)}</label>`
+          : `<label class="unavailable" title="${escapeHtml(m.reason)}"><input type="checkbox" disabled> <span>${escapeHtml(m.label)}<br><span class="why">Not set up: ${escapeHtml(m.reason)}</span></span></label>`)
+        .join("");
+      document.getElementById("cmpModels").innerHTML = data.models.length
+        ? data.models.map(m => `<label><input type="checkbox" name="model" value="${escapeHtml(m)}" checked> ${escapeHtml(modelLabel(m))}</label>`).join("")
+        : `<p class="muted">Summaries are not set up (OPENROUTER_API_KEY is missing).</p>`;
+      document.getElementById("cmpJudge").textContent = data.judge_available
+        ? `Quality is judged by ${modelLabel(data.judge_model)}. It reads every transcript, then every summary, and costs a few cents per analysis.`
+        : "Quality judging is not available: OPENROUTER_API_KEY is not set. Only the speed comparison will run.";
+    }
+
+    const secs = v => v == null ? "-" : Number(v).toFixed(2) + "s";
+
+    /* Horizontal bars, all on one scale: the light bar is the whole run, the
+       dark bar is how long until the first text showed. */
+    function speedChart(order, entries, labelOf, running) {
+      const ok = order.map(id => entries[id]).filter(e => e && e.ok);
+      const max = Math.max(0.01, ...ok.map(e => e.total_s || 0));
+      const fastest = ok.length ? ok.reduce((a, b) => (a.total_s <= b.total_s ? a : b)) : null;
+      const rows = order.map(id => {
+        const e = entries[id];
+        const name = escapeHtml(labelOf(id));
+        if (!e) {
+          return `<div class="name">${name}</div><div class="muted wide">${id === running ? "running…" : "waiting"}</div>`;
+        }
+        if (!e.ok) {
+          return `<div class="name">${name}</div><div class="failed wide">Failed after ${secs(e.total_s)}: ${escapeHtml(e.error || "no result")}</div>`;
+        }
+        const best = fastest && e === fastest;
+        const badges = (e.streamed ? `<span class="badge good">streamed</span>` : `<span class="badge">all at once</span>`)
+          + (best ? `<span class="badge best">fastest</span>` : "");
+        return `<div class="name">${name}${badges}</div>
+          <div class="${best ? "row-best" : ""}"><div class="track">
+            <div class="fill total" style="width:${(e.total_s / max) * 100}%"></div>
+            <div class="fill first" style="width:${((e.first_s ?? e.total_s) / max) * 100}%"></div>
+          </div></div>
+          <div class="value">first ${secs(e.first_s)} · total ${secs(e.total_s)}</div>`;
+      }).join("");
+      return `<div class="chart">${rows}</div>
+        <div class="legend"><span style="--swatch:#1f5f99">time to first text</span><span style="--swatch:#9ec5e8">total time</span></div>`;
+    }
+
+    function speedTable(order, entries, labelOf, extraHead, extraCells) {
+      const rows = order.filter(id => entries[id]).map(id => {
+        const e = entries[id];
+        return `<tr><td>${escapeHtml(labelOf(id))}</td><td>${e.ok ? "ok" : "failed"}</td>
+          <td class="nowrap">${secs(e.first_s)}</td><td class="nowrap">${secs(e.total_s)}</td>
+          <td>${e.ok ? (e.streamed ? "yes" : "no") : "-"}</td><td class="nowrap">${money(e.cost_usd)}</td>${extraCells(e)}</tr>`;
+      }).join("");
+      if (!rows) return "";
+      return `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Name</th><th>Result</th><th>First text</th><th>Total</th><th>Streamed</th><th>Cost</th>${extraHead}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+
+    function scoreClass(score) {
+      return score >= 8 ? "score-high" : score >= 5 ? "score-mid" : "score-low";
+    }
+
+    function qualityChart(ranking, key, labelOf, criteria) {
+      const rows = ranking.ranking.map(r => {
+        const best = r[key] === ranking.best;
+        const detail = criteria.map(c => `${c} ${r[c]}`).join(" · ");
+        return `<div class="name">${escapeHtml(labelOf(r[key]))}${best ? `<span class="badge best">best</span>` : ""}</div>
+          <div class="track">
+            <div class="fill ${scoreClass(r.score)}" style="width:${r.score * 10}%"></div>
+          </div>
+          <div class="value score-value">${r.score}/10</div>
+          <div class="reasons"><span class="criteria">${escapeHtml(detail)}</span><br>${escapeHtml(r.reasons)}</div>`;
+      }).join("");
+      return `${ranking.verdict ? `<p>${escapeHtml(ranking.verdict)}</p>` : ""}<div class="chart">${rows}</div>
+        <p class="hint">Judged by ${escapeHtml(modelLabel(cmp.judgeModel || ""))}${ranking.cost_usd ? ` · ${money(ranking.cost_usd)}` : ""}</p>`;
+    }
+
+    /* One analysis on screen. The same object is filled live from events and
+       from a saved report, so a reopened analysis looks like a finished one. */
+    let cmp = null;
+
+    function newAnalysis(start) {
+      cmp = {
+        methods: start.methods.map(m => m.id),
+        models: start.models.map(m => m.id),
+        labels: Object.fromEntries([...start.methods, ...start.models].map(x => [x.id, x.label])),
+        judgeModel: start.judge_model,
+        methodEntries: {}, modelEntries: {}, running: null, runningModel: null,
+        best: null, bestBy: null,
+      };
+      const card = (id, title) => `<div class="card"><h2>${title}</h2><div id="${id}"></div></div>`;
+      cmpResult.innerHTML = [
+        card("cmpTSpeed", "Transcript speed <span class=\"muted\">no AI, measured times</span>"),
+        `<div class="card"><h2>Transcripts</h2>${cmp.methods.map(id => `
+          <details class="cmp-card" id="cmpT-${id}"><summary>${escapeHtml(cmp.labels[id])} <span class="live-tag">waiting</span></summary><div><div class="block"></div></div></details>`).join("")}</div>`,
+        card("cmpTQuality", "Transcript quality <span class=\"muted\">AI judge</span>"),
+        cmp.models.length ? card("cmpSSpeed", "Summary speed <span class=\"muted\">no AI, measured times</span>") : "",
+        cmp.models.length ? `<div class="card"><h2>Summaries <span class="muted" id="cmpSource"></span></h2>${cmp.models.map(id => `
+          <details class="cmp-card" id="cmpS-${cssId(id)}"><summary>${escapeHtml(cmp.labels[id])} <span class="live-tag">waiting</span></summary><div><div class="block"></div></div></details>`).join("")}</div>` : "",
+        cmp.models.length ? card("cmpSQuality", "Summary quality <span class=\"muted\">AI judge</span>") : "",
+      ].join("");
+      renderSpeed();
+    }
+
+    const cssId = id => id.replace(/[^A-Za-z0-9_-]/g, "_");
+    const labelOf = id => cmp.labels[id] || methodLabels[id] || modelLabel(id);
+    const tCard = id => document.getElementById(`cmpT-${id}`);
+    const sCard = id => document.getElementById(`cmpS-${cssId(id)}`);
+    const setTag = (card, text) => { if (card) card.querySelector(".live-tag").textContent = text; };
+    const body = card => card.querySelector("div").lastElementChild;
+
+    function strikeCard(card, reason) {
+      const holder = card.querySelector("div");
+      body(card).classList.add("removed");
+      holder.insertAdjacentHTML("beforeend", `<div class="reason">Removed: ${escapeHtml(reason)}</div><div class="block"></div>`);
+    }
+
+    function renderSpeed() {
+      document.getElementById("cmpTSpeed").innerHTML =
+        speedChart(cmp.methods, cmp.methodEntries, labelOf, cmp.running)
+        + speedTable(cmp.methods, cmp.methodEntries, labelOf, "<th>Lines</th>", e => `<td>${e.lines}</td>`);
+      const sSpeed = document.getElementById("cmpSSpeed");
+      if (sSpeed) {
+        sSpeed.innerHTML = cmp.best
+          ? speedChart(cmp.models, cmp.modelEntries, labelOf, cmp.runningModel)
+            + speedTable(cmp.models, cmp.modelEntries, labelOf, "<th>Key points</th><th>Removed</th>",
+              e => `<td>${e.key_points}</td><td>${e.removed}</td>`)
+          : `<p class="muted">Starts after the transcripts are judged.</p>`;
+      }
+    }
+
+    function showRanking(stage, ranking) {
+      const el = document.getElementById(stage === "transcripts" ? "cmpTQuality" : "cmpSQuality");
+      if (!el) return;
+      el.innerHTML = stage === "transcripts"
+        ? qualityChart(ranking, "method", labelOf, ["accuracy", "completeness", "readability"])
+        : qualityChart(ranking, "model", labelOf, ["faithfulness", "coverage", "language"]);
+    }
+
+    function showJudgeNote(stage, html) {
+      const el = document.getElementById(stage === "transcripts" ? "cmpTQuality" : "cmpSQuality");
+      if (el) el.innerHTML = html;
+    }
+
+    function setBest(method, chosenBy) {
+      cmp.best = method;
+      cmp.bestBy = chosenBy;
+      const source = document.getElementById("cmpSource");
+      if (source) source.textContent = `made from ${labelOf(method)} (${chosenBy === "judge" ? "the judge's best transcript" : "the first transcript that worked"})`;
+      for (const id of cmp.methods) {
+        const summary = tCard(id).querySelector("summary");
+        summary.querySelector(".badge.best")?.remove();
+        if (id === method) summary.insertAdjacentHTML("beforeend", `<span class="badge best">best</span>`);
+      }
+      renderSpeed();
+    }
+
+    function handleCompareEvent(ev) {
+      switch (ev.type) {
+        case "analysis_start":
+          newAnalysis(ev);
+          if (!ev.judge_available) {
+            showJudgeNote("transcripts", `<p class="muted">Quality analysis unavailable: OPENROUTER_API_KEY is not set.</p>`);
+          }
+          break;
+        case "method_start":
+          cmp.running = ev.method;
+          setTag(tCard(ev.method), "running…");
+          renderSpeed();
+          break;
+        case "segment":
+          setTag(tCard(ev.method), "in progress…");
+          body(tCard(ev.method)).insertAdjacentHTML("beforeend", segmentHtml(ev));
+          break;
+        case "transcript_reset":
+          strikeCard(tCard(ev.method), `stopped partway. ${ev.reason}`);
+          break;
+        case "transcript_rejected":
+          strikeCard(tCard(ev.method), ev.reason);
+          break;
+        case "transcript_done": {
+          const card = tCard(ev.method);
+          body(card).innerHTML = (ev.segments || []).map(segmentHtml).join("");
+          card.querySelector("div").dir = String(ev.language || "").startsWith("ar") ? "rtl" : "ltr";
+          break;
+        }
+        case "method_done":
+          cmp.methodEntries[ev.method] = ev;
+          cmp.running = null;
+          setTag(tCard(ev.method), ev.ok ? `${ev.lines} lines` : "failed");
+          if (!ev.ok) body(tCard(ev.method)).innerHTML = `<p class="error">${escapeHtml(ev.error || "Failed")}</p>`;
+          renderSpeed();
+          break;
+        case "judge_start":
+          showJudgeNote(ev.stage, `<p class="muted">${escapeHtml(modelLabel(ev.model))} is reading the ${ev.stage}…</p>`);
+          break;
+        case "transcript_ranking":
+          showRanking("transcripts", ev);
+          break;
+        case "summary_ranking":
+          showRanking("summaries", ev);
+          break;
+        case "judge_failed":
+          showJudgeNote(ev.stage, `<p class="error">Quality analysis unavailable: ${escapeHtml(ev.reason)}</p>`);
+          break;
+        case "best_transcript":
+          setBest(ev.method, ev.chosen_by);
+          break;
+        case "model_start":
+          cmp.runningModel = ev.model;
+          setTag(sCard(ev.model), "running…");
+          sCard(ev.model).open = true;
+          renderSpeed();
+          break;
+        case "summary_partial":
+          setTag(sCard(ev.model), "writing…");
+          body(sCard(ev.model)).innerHTML = summaryBodyHtml(ev);
+          break;
+        case "summary_reset":
+          strikeCard(sCard(ev.model), `${labelOf(ev.model)} failed partway. ${ev.reason}`);
+          break;
+        case "summary_done":
+          body(sCard(ev.model)).innerHTML = summaryBodyHtml(ev.summary || {}, ev.removed);
+          break;
+        case "model_done":
+          cmp.modelEntries[ev.model] = ev;
+          cmp.runningModel = null;
+          setTag(sCard(ev.model), ev.ok ? "done" : "failed");
+          if (!ev.ok) body(sCard(ev.model)).innerHTML = `<p class="error">${escapeHtml(ev.error || "Failed")}</p>`;
+          renderSpeed();
+          break;
+        case "done":
+          finishAnalysis(ev);
+          break;
+      }
+    }
+
+    function finishAnalysis(report) {
+      if (report.error && !cmp) {
+        cmpResult.innerHTML = `<div class="card error">${escapeHtml(report.error)}</div>`;
+        return;
+      }
+      if (report.error) {
+        cmpResult.insertAdjacentHTML("afterbegin", `<div class="card error">${escapeHtml(report.error)}</div>`);
+      }
+      const tQuality = document.getElementById("cmpTQuality");
+      if (tQuality && !tQuality.innerHTML) tQuality.innerHTML = `<p class="muted">Nothing to judge.</p>`;
+    }
+
+    /* A saved report replayed through the same handlers it was built with live. */
+    function showSavedAnalysis(report) {
+      const methods = report.methods.map(m => ({ id: m.method, label: m.label }));
+      const models = report.summaries.map(s => ({ id: s.model, label: s.label }));
+      handleCompareEvent({ type: "analysis_start", methods, models, judge_model: report.judge_model, judge_available: true });
+      for (const entry of report.methods) {
+        if (entry.ok) handleCompareEvent({ type: "transcript_done", method: entry.method, language: entry.language, segments: report.transcripts[entry.method] || [] });
+        handleCompareEvent({ type: "method_done", ...entry });
+      }
+      if (report.transcript_ranking) handleCompareEvent({ type: "transcript_ranking", ...report.transcript_ranking });
+      else if (report.transcript_judge_error) handleCompareEvent({ type: "judge_failed", stage: "transcripts", reason: report.transcript_judge_error });
+      if (report.best_method) handleCompareEvent({ type: "best_transcript", method: report.best_method, chosen_by: report.best_chosen_by });
+      for (const entry of report.summaries) {
+        if (entry.ok) handleCompareEvent({ type: "summary_done", model: entry.model, summary: entry.summary, removed: [] });
+        handleCompareEvent({ type: "model_done", ...entry });
+      }
+      if (report.summary_ranking) handleCompareEvent({ type: "summary_ranking", ...report.summary_ranking });
+      else if (report.summary_judge_error) handleCompareEvent({ type: "judge_failed", stage: "summaries", reason: report.summary_judge_error });
+      finishAnalysis(report);
+      cmpStatus.textContent = `Saved analysis of ${report.url} · ${report.started_at} · total cost ${money(report.cost_usd)}`;
+    }
+
+    async function showPastAnalyses() {
+      const data = await (await fetch("/api/analyses")).json();
+      const rows = (data.analyses || []).map(a => `<tr>
+        <td class="nowrap">${escapeHtml(a.started_at || "")}</td>
+        <td class="wrap">${escapeHtml(a.url || "")}</td>
+        <td>${escapeHtml(methodLabels[a.best_method] || a.best_method || "-")}</td>
+        <td>${escapeHtml(a.best_model ? modelLabel(a.best_model) : "-")}</td>
+        <td class="nowrap">${money(a.cost_usd)}</td>
+        <td><button type="button" class="open-analysis" data-id="${escapeHtml(a.id)}" style="margin:0">Open</button></td></tr>`).join("");
+      cmpPast.innerHTML = rows
+        ? `<strong>Past analyses</strong><p class="muted">Saved in analysis/results/.</p><div class="table-wrap"><table><thead><tr><th>When</th><th>Link</th><th>Best transcript</th><th>Best summary</th><th>Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<p class="muted">No saved analyses yet.</p>`;
+      cmpPast.hidden = false;
+      cmpPastBtn.textContent = "Hide past analyses";
+      cmpPastBtn.setAttribute("aria-expanded", "true");
+    }
+
+    cmpPastBtn.addEventListener("click", () => {
+      if (!cmpPast.hidden) {
+        cmpPast.hidden = true;
+        cmpPastBtn.textContent = "Show past analyses";
+        cmpPastBtn.setAttribute("aria-expanded", "false");
+        return;
+      }
+      showPastAnalyses();
+    });
+
+    cmpPast.addEventListener("click", async (event) => {
+      const button = event.target.closest(".open-analysis");
+      if (!button) return;
+      const res = await fetch(`/api/analyses/${encodeURIComponent(button.dataset.id)}`);
+      if (!res.ok) {
+        cmpStatus.textContent = "That saved analysis could not be opened.";
+        return;
+      }
+      showSavedAnalysis(await res.json());
+    });
+
+    cmpForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const methods = [...cmpForm.querySelectorAll("input[name=method]:checked")].map(i => i.value);
+      const models = [...cmpForm.querySelectorAll("input[name=model]:checked")].map(i => i.value);
+      if (!methods.length) {
+        cmpStatus.textContent = "";
+        cmpResult.innerHTML = `<div class="card error">Tick at least one transcript method.</div>`;
+        return;
+      }
+      cmp = null;
+      cmpResult.innerHTML = "";
+      cmpGo.disabled = true;
+      cmpGo.textContent = "Comparing…";
+      const started = Date.now();
+      let step = "Starting";
+      const tick = () => { cmpStatus.textContent = `${step} · ${((Date.now() - started) / 1000).toFixed(1)}s`; };
+      tick();
+      const timer = setInterval(tick, 200);
+      try {
+        const res = await fetch("/api/analyze/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: document.getElementById("cmpUrl").value,
+            lang: document.getElementById("cmpLang").value,
+            methods, models
+          })
+        });
+        let final = null;
+        await readEvents(res, ev => {
+          if (ev.type === "method_start") step = `Transcribing with ${labelOf(ev.method)}`;
+          if (ev.type === "judge_start") step = `${modelLabel(ev.model)} is judging the ${ev.stage}`;
+          if (ev.type === "model_start") step = `Summarising with ${labelOf(ev.model)}`;
+          if (ev.type === "done") final = ev;
+          handleCompareEvent(ev);
+        });
+        clearInterval(timer);
+        const took = ((Date.now() - started) / 1000).toFixed(1);
+        cmpStatus.textContent = final && !final.error
+          ? `Done in ${took}s · total cost ${money(final.cost_usd)} · saved as ${final.id}`
+          : `Stopped after ${took}s`;
+        if (!cmpPast.hidden) showPastAnalyses();
+      } catch (error) {
+        clearInterval(timer);
+        cmpStatus.textContent = "";
+        cmpResult.insertAdjacentHTML("afterbegin", `<div class="card error">Could not finish: ${escapeHtml(error.message)}</div>`);
+      } finally {
+        cmpGo.disabled = false;
+        cmpGo.textContent = "Compare";
+      }
+    });
+
+    loadCompareOptions();
   </script>
 </body>
 </html>

@@ -272,13 +272,19 @@ class SummaryConfig:
     #: Low but not zero: summarisation wants consistency, and some providers
     #: reject exactly 0.
     temperature: float = 0.2
-    max_output_tokens: int = 4000
+    #: 4000 was enough for most summaries, but Qwen and DeepSeek sometimes
+    #: spent it on reasoning and then hit the cap, leaving the JSON cut off.
+    max_output_tokens: int = 8000
     #: Guard against pathological input, not routine chunking -- every default
     #: model has a 1M context window, and a 90 minute Arabic video is ~59k
     #: characters. None disables the guard.
     max_transcript_chars: int | None = 400_000
     request_timeout_s: float = 180.0
     max_retries: int = 2
+    #: The model that grades transcripts and summaries in the method comparison.
+    #: A stronger, pricier model than the summary ones on purpose: it is called
+    #: twice per analysis, not once per video. $2 / $12 per million tokens.
+    judge_model: str = "google/gemini-3.1-pro-preview"
 
     @property
     def configured(self) -> bool:
@@ -305,6 +311,7 @@ class SummaryConfig:
             ),
             request_timeout_s=_env_float("SUMMARY_REQUEST_TIMEOUT_S", defaults.request_timeout_s),
             max_retries=_env_int("SUMMARY_MAX_RETRIES", defaults.max_retries),
+            judge_model=_env_str("JUDGE_MODEL", defaults.judge_model) or defaults.judge_model,
         )
 
 

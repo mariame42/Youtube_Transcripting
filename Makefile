@@ -45,12 +45,12 @@ test: ## Run the test suite (offline, no network)
 	$(UV) run pytest
 
 lint: ## Check formatting and lint rules
-	$(UV) run ruff check youtube_summarizer web tests
-	$(UV) run ruff format --check youtube_summarizer web tests
+	$(UV) run ruff check youtube_summarizer web analysis tests
+	$(UV) run ruff format --check youtube_summarizer web analysis tests
 
 format: ## Apply formatting and auto-fixable lint rules
-	$(UV) run ruff check --fix youtube_summarizer web tests
-	$(UV) run ruff format youtube_summarizer web tests
+	$(UV) run ruff check --fix youtube_summarizer web analysis tests
+	$(UV) run ruff format youtube_summarizer web analysis tests
 
 check: ## Report which tiers and keys are live (contacts nothing)
 	$(UV) run youtube-summarizer --check

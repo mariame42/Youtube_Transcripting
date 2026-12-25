@@ -23,6 +23,8 @@ cookies*.txt
 .work/
 out/
 logs/
+# Method comparisons hold full transcripts of whatever was analysed.
+analysis/results/
 *.part
 *.ytdl
 
