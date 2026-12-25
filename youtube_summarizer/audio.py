@@ -31,7 +31,7 @@ from pathlib import Path
 
 from .config import AudioConfig
 from .errors import AudioAcquisitionFailed, DependencyMissing
-from .youtube import classify_unavailability
+from .youtube import classify_unavailability, ytdlp_js_options
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,7 @@ def download_audio(video_id: str, work_dir: Path, config: AudioConfig) -> AudioF
         # Normalise once, here, so every ASR backend gets identical input.
         "postprocessor_args": {"extractaudio": ["-ac", "1", "-ar", str(config.sample_rate)]},
     }
+    options.update(ytdlp_js_options())
     if config.cookies_file:
         options["cookiefile"] = config.cookies_file
     if config.cookies_from_browser:

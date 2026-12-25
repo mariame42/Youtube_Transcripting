@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from urllib.parse import parse_qs, urlparse
 
 from .config import AudioConfig
@@ -24,6 +25,20 @@ logger = logging.getLogger(__name__)
 _VIDEO_ID = re.compile(r"^[0-9A-Za-z_-]{11}$")
 
 _PATH_PREFIXES = ("/embed/", "/shorts/", "/live/", "/v/", "/e/")
+
+#: yt-dlp only enables deno by default. Without a runtime and the solver script
+#: it cannot solve YouTube's JS challenge, so it sees no audio formats even with
+#: valid cookies.
+_JS_RUNTIMES = ("deno", "node", "bun")
+
+
+def ytdlp_js_options() -> dict:
+    """yt-dlp options that let it solve YouTube's JS challenge."""
+    runtimes = {name: {} for name in _JS_RUNTIMES if shutil.which(name)}
+    if not runtimes:
+        return {}
+    return {"js_runtimes": runtimes, "remote_components": {"ejs:github"}}
+
 
 _YOUTUBE_HOSTS = {
     "youtube.com",
@@ -199,6 +214,7 @@ def probe_video(video_id: str, audio_config: AudioConfig | None = None) -> Video
         "noplaylist": True,
         "socket_timeout": 30,
     }
+    options.update(ytdlp_js_options())
     if audio_config:
         if audio_config.cookies_file:
             options["cookiefile"] = audio_config.cookies_file

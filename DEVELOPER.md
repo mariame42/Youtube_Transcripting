@@ -200,7 +200,7 @@ the full list is below. **All have working defaults.**
 | `AUDIO_DOWNLOAD_TIMEOUT_S` | `900` | Wall-clock budget, enforced via a progress hook |
 | `MAX_AUDIO_SECONDS` | `14400` | Spending guard: 4 h at $0.04/h ≈ $0.16 |
 | `YOUTUBE_COOKIES_FILE` | — | Netscape cookie jar |
-| `YOUTUBE_COOKIES_FROM_BROWSER` | — | `chrome`, `firefox`, `edge`, `brave` |
+| `YOUTUBE_COOKIES_FROM_BROWSER` | — | `chrome`, `firefox`, `edge`, `brave`. Use `firefox` on Linux: yt-dlp cannot decrypt Chrome's login cookies there |
 | `FFMPEG_PATH` | — | If neither on PATH nor via `imageio-ffmpeg` |
 
 ### Summary

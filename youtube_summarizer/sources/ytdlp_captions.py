@@ -33,7 +33,7 @@ from ..errors import (
     FatalVideoError,
 )
 from ..models import Segment, TextSource, Transcript, VideoMetadata
-from ..youtube import classify_unavailability
+from ..youtube import classify_unavailability, ytdlp_js_options
 from .base import TranscriptSourceBase
 from .youtube_captions import _language_family
 
@@ -84,7 +84,11 @@ class YtDlpCaptionsSource(TranscriptSourceBase):
                 "subtitleslangs": _language_priority(target_language),
                 "outtmpl": str(work_dir / "%(id)s.%(ext)s"),
                 "socket_timeout": 30,
+                # Format selection still runs with skip_download, and a missing
+                # media format must not cost us the caption track.
+                "ignore_no_formats_error": True,
             }
+            options.update(ytdlp_js_options())
             if audio_cfg.cookies_file:
                 options["cookiefile"] = audio_cfg.cookies_file
             if audio_cfg.cookies_from_browser:

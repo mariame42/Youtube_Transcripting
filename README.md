@@ -22,6 +22,23 @@ make install-asr
 
 `make install` creates the environment. `make install-asr` installs local Whisper, so speech-to-text works with no API key. The first speech-to-text run then downloads the model, about 0.5 GB.
 
+Add your keys to `.env`. `OPENROUTER_API_KEY` is needed for the summary. `SUPADATA_API_KEY` is an optional backup (100 free credits a month).
+
+### Getting past YouTube's bot check
+
+YouTube often blocks yt-dlp with "Sign in to confirm you're not a bot". The yt-dlp captions and speech-to-text tiers then need two things:
+
+1. **Node.js or Deno installed.** yt-dlp uses it to solve YouTube's JavaScript challenge, and downloads the solver script from its GitHub on the first run. Without it, the error is "Requested format is not available".
+2. **Firefox signed in to YouTube**, and this line in `.env`:
+
+   ```
+   YOUTUBE_COOKIES_FROM_BROWSER=firefox
+   ```
+
+   Use a spare Google account: YouTube can ban accounts used this way. On Linux, Chrome does not work here, because yt-dlp cannot decrypt its login cookies.
+
+The first tier (youtube-transcript-api) cannot use cookies. Only a residential proxy fixes it, so when it is blocked, Auto falls back to yt-dlp, which gets the same captions.
+
 Open the website with `make ui`, then go to http://127.0.0.1:8765. The website files live in `web/`.
 
 ---
