@@ -1,15 +1,50 @@
 """The UI only offers methods and models that can actually run."""
 
 from web.server import (
+    TIMING_KEYS,
+    Timeline,
     append_log,
     available_options,
     friendly_error,
     friendly_step,
     load_logs,
     method_used,
+    relabel_speech_attempts,
     run_job,
+    run_job_stream,
+    speech_engine_id,
 )
 from youtube_summarizer.config import Config
+
+
+def test_timeline_keeps_the_first_time_each_stage_is_reached() -> None:
+    timeline = Timeline()
+    for kind in ("step", "segment", "segment", "transcript_done", "summary_start"):
+        timeline.record(kind)
+    timeline.record("summary_partial")
+    first = timeline.marks["summary_first_s"]
+    timeline.record("summary_partial")
+    timeline.record("summary_done")
+
+    marks = timeline.as_dict()
+    assert list(marks) == list(TIMING_KEYS)
+    assert all(marks[key] is not None for key in TIMING_KEYS)
+    assert marks["summary_first_s"] == first
+    assert marks["transcript_first_s"] <= marks["transcript_done_s"] <= marks["summary_end_s"]
+
+
+def test_a_summary_that_arrives_whole_starts_and_ends_together() -> None:
+    timeline = Timeline()
+    timeline.record("summary_done")
+    assert timeline.marks["summary_first_s"] == timeline.marks["summary_end_s"]
+
+
+def test_stream_always_ends_with_done_and_timings() -> None:
+    sent: list[tuple[str, dict]] = []
+    report = run_job_stream({"url": "", "lang": "en"}, lambda kind, data: sent.append((kind, data)))
+    assert sent[-1] == ("done", report)
+    assert report["ok"] is False
+    assert set(report["timings"]) == set(TIMING_KEYS)
 
 
 def test_options_always_include_automatic_fallback() -> None:
@@ -25,6 +60,67 @@ def test_unavailable_summary_models_are_hidden() -> None:
     options = available_options(config)
     assert options["models"] == []
     assert options["summary_available"] is False
+
+
+def test_methods_that_are_not_set_up_are_listed_with_the_fix() -> None:
+    config = Config()
+    config.asr.elevenlabs_api_key = None
+    methods = {m["id"]: m for m in available_options(config)["methods"]}
+    assert methods["elevenlabs"]["available"] is False
+    assert "ELEVENLABS_API_KEY is not set" in methods["elevenlabs"]["reason"]
+    assert ".env" in methods["elevenlabs"]["reason"]
+
+    config.asr.elevenlabs_api_key = "sk-test"
+    methods = {m["id"]: m for m in available_options(config)["methods"]}
+    assert methods["elevenlabs"] == {
+        "id": "elevenlabs",
+        "label": "Speech recognition with ElevenLabs Scribe",
+        "available": True,
+        "reason": "",
+    }
+
+
+def test_engines_follow_the_speech_recognition_switch() -> None:
+    config = Config()
+    config.asr.enabled = False
+    methods = {m["id"]: m for m in available_options(config)["methods"]}
+    assert methods["local_whisper"]["available"] is False
+    assert "ENABLE_SPEECH_RECOGNITION=true" in methods["local_whisper"]["reason"]
+
+
+def test_running_a_method_that_is_not_set_up_explains_why(monkeypatch) -> None:
+    monkeypatch.setenv("SUPADATA_API_KEY", "")
+    report = run_job({"url": "https://youtu.be/dQw4w9WgXcQ", "lang": "en", "method": "supadata"})
+    assert report["ok"] is False
+    assert report["error"].startswith("Supadata transcript API can't be used.")
+    assert "SUPADATA_API_KEY" in report["error"]
+
+
+def test_speech_engine_uses_the_configured_model() -> None:
+    config = Config()
+    config.asr.arabic_backends = ["elevenlabs:scribe_custom"]
+    assert speech_engine_id(config, "elevenlabs") == "elevenlabs:scribe_custom"
+    config.asr.arabic_backends = []
+    config.asr.backends = []
+    assert speech_engine_id(config, "local") == "local:faster-whisper"
+
+
+def test_a_rejected_speech_key_is_named_with_the_fix() -> None:
+    detail = (
+        "Every ASR backend failed for X: ElevenLabs rejected the API key. "
+        'Check ELEVENLABS_API_KEY in .env. (HTTP 401: {"detail": "Invalid API key"})'
+    )
+    attempts = relabel_speech_attempts(
+        [{"source": "speech_recognition", "outcome": "failed", "detail": detail}], "elevenlabs"
+    )
+    assert attempts[0]["source"] == "elevenlabs"
+    assert friendly_error("all_sources_failed", "x", attempts) == (
+        "Could not get a transcript. ElevenLabs rejected the API key. "
+        "Check ELEVENLABS_API_KEY in .env."
+    )
+    assert method_used({"ok": False, "attempts": attempts}) == (
+        "None succeeded. Tried: Speech recognition with ElevenLabs Scribe"
+    )
 
 
 def test_run_job_requires_a_url() -> None:
@@ -92,9 +188,9 @@ def test_method_used_mentions_cache_and_failures() -> None:
     )
     assert failed.startswith("None succeeded.")
     assert "YouTube captions via youtube-transcript-api" in failed
-    assert method_used({"ok": False, "cache_hit": True, "error": "This video has no usable speech."}) == (
-        "From cache: This video has no usable speech."
-    )
+    assert method_used(
+        {"ok": False, "cache_hit": True, "error": "This video has no usable speech."}
+    ) == ("From cache: This video has no usable speech.")
 
 
 def test_logs_are_appended_and_never_replaced(tmp_path) -> None:

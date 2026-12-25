@@ -19,7 +19,7 @@ from pathlib import Path
 
 import requests
 
-from ..errors import TranscriptionFailed
+from ..errors import ASRKeyRejected, TranscriptionFailed
 from ..models import Segment
 from ..pricing import asr_cost_usd
 from .base import ASRBackend, ASRResult
@@ -92,6 +92,10 @@ class GroqWhisperBackend(ASRBackend):
                 if response.status_code == 200:
                     return response.json()
                 last_error = f"HTTP {response.status_code}: {response.text[:200]}"
+                if response.status_code in (401, 403):
+                    raise ASRKeyRejected(
+                        f"Groq rejected the API key. Check GROQ_API_KEY in .env. ({last_error})"
+                    )
                 if response.status_code not in _RETRYABLE_STATUS:
                     break
                 # Honour Retry-After on 429 rather than guessing.

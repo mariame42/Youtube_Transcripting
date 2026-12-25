@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +41,11 @@ class ASRBackend(abc.ABC):
         # Local backends decode audio themselves and need the sample rate and
         # ffmpeg location; hosted ones ignore this.
         self.audio_config = audio_config or AudioConfig()
+        #: Set by the speech-recognition tier for one ``transcribe`` call.
+        #: Backends that decode incrementally call it per segment, with times
+        #: relative to the file; the rest leave it alone and the tier emits
+        #: the whole file's segments when ``transcribe`` returns.
+        self.on_segment: Callable[[Segment], None] | None = None
 
     @property
     def model(self) -> str:

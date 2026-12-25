@@ -29,6 +29,7 @@ from pathlib import Path
 from ..asr import ASRBackend, build_backend
 from ..audio import AudioChunk, download_audio, split_audio
 from ..errors import (
+    ASRKeyRejected,
     AudioAcquisitionFailed,
     ConfigurationError,
     DependencyMissing,
@@ -158,6 +159,7 @@ class SpeechRecognitionSource(TranscriptSourceBase):
         #: the two is what separates "the provider is broken" from "this video
         #: has no speech in it".
         with_content = 0
+        chunk_error: TranscriptionFailed | None = None
 
         logger.info(
             "Transcribing %s with %s (%d chunk%s)",
@@ -169,16 +171,28 @@ class SpeechRecognitionSource(TranscriptSourceBase):
 
         for chunk in chunks:
             started = time.monotonic()
+            streamed = 0
+
+            def on_chunk_segment(segment: Segment, chunk: AudioChunk = chunk) -> None:
+                nonlocal streamed
+                placed = _place_on_timeline([segment], chunk)
+                streamed += 1
+                self.emit_segments(placed)
+
+            backend.on_segment = on_chunk_segment if self.on_segment is not None else None
             try:
                 result = backend.transcribe(
                     chunk.path,
                     _iso639_1(language_hint),
                     chunk.duration_s,
                 )
+            except ASRKeyRejected:
+                raise
             except TranscriptionFailed as exc:
                 # One bad chunk should not cost us the rest of the video. Record
                 # the gap and move on; the ratio check below decides whether the
                 # result is still usable.
+                chunk_error = exc
                 logger.warning(
                     "Chunk %d/%d of %s failed: %s",
                     chunk.index + 1,
@@ -187,13 +201,19 @@ class SpeechRecognitionSource(TranscriptSourceBase):
                     exc,
                 )
                 continue
+            finally:
+                backend.on_segment = None
 
             succeeded += 1
             total_cost += result.cost_usd
             if result.segments:
                 with_content += 1
                 detected_language = detected_language or result.language
-            segments.extend(_place_on_timeline(result.segments, chunk))
+            placed = _place_on_timeline(result.segments, chunk)
+            segments.extend(placed)
+            if not streamed:
+                # Hosted backends return a whole chunk at once.
+                self.emit_segments(placed)
 
             logger.debug(
                 "Chunk %d/%d done in %.1fs (%d segments)",
@@ -205,7 +225,7 @@ class SpeechRecognitionSource(TranscriptSourceBase):
 
         if not succeeded:
             raise TranscriptionFailed(
-                f"{backend.backend_id} failed on every chunk of {metadata.video_id}"
+                f"{backend.backend_id} failed on every chunk of {metadata.video_id}: {chunk_error}"
             )
 
         if not with_content:

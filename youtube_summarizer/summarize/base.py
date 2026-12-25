@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable
 
 from ..config import Config
 from ..models import Segment, Summary, VideoMetadata
+
+#: ``(kind, data)`` -- ``summary_partial`` while text arrives and
+#: ``summary_reset`` when a model fails after showing some of it.
+SummaryEventCallback = Callable[[str, dict], None]
 
 
 class SummarizerBase(abc.ABC):
@@ -39,8 +44,12 @@ class SummarizerBase(abc.ABC):
         target_language: str,
         metadata: VideoMetadata | None = None,
         source_language: str | None = None,
+        on_event: SummaryEventCallback | None = None,
     ) -> Summary:
         """Summarise ``segments``, writing output in ``target_language``.
+
+        When ``on_event`` is given, providers that can stream report the
+        summary as it is written; others may ignore it.
 
         Implementations must ground every claim in the transcript and must not
         fabricate timestamps -- see ``prompts.py`` for why that is enforced in

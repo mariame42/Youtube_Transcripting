@@ -110,6 +110,7 @@ class YouTubeCaptionsSource(TranscriptSourceBase):
             "auto-generated" if fetched.is_generated else "manual",
             len(segments),
         )
+        self.emit_segments(segments)
         return Transcript(
             video_id=video_id,
             segments=segments,

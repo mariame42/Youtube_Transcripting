@@ -12,6 +12,7 @@ from youtube_summarizer.asr.elevenlabs_scribe import _group_words
 from youtube_summarizer.audio import AudioChunk
 from youtube_summarizer.config import ASRConfig, Config
 from youtube_summarizer.errors import (
+    ASRKeyRejected,
     ConfigurationError,
     NoSpeechDetected,
     TranscriptionFailed,
@@ -156,6 +157,26 @@ class TestChunkFailureTolerance:
         )
         assert len(transcript.segments) == 9
         assert transcript.cost_usd == pytest.approx(0.09)
+
+    def test_a_rejected_key_stops_at_the_first_chunk(self, source) -> None:
+        class RejectingBackend(FakeBackend):
+            def transcribe(self, path, language, duration_s):
+                self.calls += 1
+                raise ASRKeyRejected("Acme rejected the API key. Check ACME_API_KEY in .env.")
+
+        backend = RejectingBackend(ASRConfig())
+        with pytest.raises(ASRKeyRejected):
+            source._transcribe_with(
+                backend, make_chunks(10), VideoMetadata(video_id="abc"), 6000.0, "en"
+            )
+        assert backend.calls == 1
+
+    def test_every_chunk_failing_says_why(self, source) -> None:
+        backend = FakeBackend(ASRConfig(), fail_all=True)
+        with pytest.raises(TranscriptionFailed, match="chunk 2 refused"):
+            source._transcribe_with(
+                backend, make_chunks(3), VideoMetadata(video_id="abc"), 1800.0, "en"
+            )
 
     def test_too_many_failed_chunks_fails_the_run(self, source) -> None:
         backend = FakeBackend(ASRConfig(), fail_indices={0, 1, 2, 3, 4})

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable, Iterable
 
 from ..config import Config
-from ..models import TextSource, Transcript, VideoMetadata
+from ..models import Segment, TextSource, Transcript, VideoMetadata
 
 
 class TranscriptSourceBase(abc.ABC):
@@ -32,6 +33,16 @@ class TranscriptSourceBase(abc.ABC):
 
     def __init__(self, config: Config) -> None:
         self.config = config
+        #: Set by the pipeline for the duration of one ``fetch`` when a caller
+        #: wants segments as they arrive rather than all at the end.
+        self.on_segment: Callable[[Segment], None] | None = None
+
+    def emit_segments(self, segments: Iterable[Segment]) -> None:
+        """Hand segments to ``on_segment``, if anyone is listening."""
+        if self.on_segment is None:
+            return
+        for segment in segments:
+            self.on_segment(segment)
 
     @property
     def available(self) -> bool:

@@ -141,6 +141,7 @@ class YtDlpCaptionsSource(TranscriptSourceBase):
                 len(segments),
                 path.suffix.lstrip("."),
             )
+            self.emit_segments(segments)
             return Transcript(
                 video_id=metadata.video_id,
                 segments=segments,

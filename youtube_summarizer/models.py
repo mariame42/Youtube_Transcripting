@@ -293,6 +293,9 @@ class Summary:
     #: Timestamp-verification result, filled by summarize.grounding.verify.
     #: Shipped with the result so a reader can see how well-sourced it is.
     grounding: dict = field(default_factory=dict)
+    #: What verification took out, as ``{"point", "reason"}``, for the live
+    #: view. Not persisted: ``grounding`` already records the counts.
+    removed: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {

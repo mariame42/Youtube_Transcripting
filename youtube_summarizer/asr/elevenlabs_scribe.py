@@ -22,7 +22,7 @@ from pathlib import Path
 
 import requests
 
-from ..errors import TranscriptionFailed
+from ..errors import ASRKeyRejected, TranscriptionFailed
 from ..models import Segment
 from ..pricing import asr_cost_usd
 from .base import ASRBackend, ASRResult
@@ -100,6 +100,11 @@ class ElevenLabsScribeBackend(ASRBackend):
                 if response.status_code == 200:
                     return response.json()
                 last_error = f"HTTP {response.status_code}: {response.text[:200]}"
+                if response.status_code in (401, 403):
+                    raise ASRKeyRejected(
+                        f"ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY in .env. "
+                        f"({last_error})"
+                    )
                 if response.status_code not in _RETRYABLE_STATUS:
                     break
                 wait = float(response.headers.get("retry-after", 2**attempt))

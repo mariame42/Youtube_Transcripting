@@ -28,7 +28,7 @@ from __future__ import annotations
 import errno
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 import requests
 
@@ -46,6 +46,7 @@ from .errors import (
 )
 from .models import (
     AttemptOutcome,
+    Segment,
     SourceAttempt,
     TextSource,
     Transcript,
@@ -60,6 +61,9 @@ from .summarize.prompts import build_system_prompt
 from .youtube import extract_video_id, probe_video
 
 logger = logging.getLogger(__name__)
+
+#: ``on_event(kind, data)``: how a streaming caller hears about progress.
+EventCallback = Callable[[str, dict], None]
 
 #: errnos that mean "there is no route to the internet", as opposed to the many
 #: other things an OSError can be. Catching bare OSError here would misreport a
@@ -97,6 +101,7 @@ class TranscriptPipeline:
     ) -> None:
         self.config = config or Config.from_env()
         self.sources = list(sources) if sources is not None else build_chain(self.config)
+        self._on_event: EventCallback | None = None
         self.cache = Cache(
             self.config.cache.directory,
             enabled=self.config.cache.enabled,
@@ -112,6 +117,7 @@ class TranscriptPipeline:
         target_language: str | None = None,
         summarize: bool = False,
         use_cache: bool = True,
+        on_event: EventCallback | None = None,
     ) -> TranscriptResult:
         """Fetch a transcript for ``url_or_id``, optionally summarising it.
 
@@ -124,10 +130,25 @@ class TranscriptPipeline:
             default so transcript-only runs cost nothing extra and stay fast.
         :param use_cache: read from the cache. Writes happen regardless, so
             ``False`` refreshes a stale entry rather than bypassing the cache.
+        :param on_event: called with ``(kind, data)`` as segments arrive and
+            stages finish, for callers that show progress live.
         :returns: the transcript plus the full attempt log, timing and cost.
         :raises FatalVideoError: the video can never be transcribed.
         :raises AllSourcesFailed: every tier was tried and none succeeded.
         """
+        self._on_event = on_event
+        try:
+            return self._run(url_or_id, target_language, summarize, use_cache)
+        finally:
+            self._on_event = None
+
+    def _run(
+        self,
+        url_or_id: str,
+        target_language: str | None,
+        summarize: bool,
+        use_cache: bool,
+    ) -> TranscriptResult:
         started = time.monotonic()
         language = (target_language or self.config.default_language).lower()
         video_id = extract_video_id(url_or_id)
@@ -140,8 +161,15 @@ class TranscriptPipeline:
         if use_cache:
             cached = self.cache.get_transcript(video_id, language)
             if cached is not None:
-                if summarize and cached.summary is None:
-                    self.add_summary(cached, language, use_cache=use_cache)
+                for segment in cached.transcript.segments:
+                    self._emit_segment(segment)
+                self._emit_transcript_done(cached, cache_hit=True)
+                if summarize:
+                    if cached.summary is None:
+                        self.add_summary(cached, language, use_cache=use_cache)
+                    else:
+                        self._emit("summary_start", model=cached.summary.provider)
+                        self._emit("summary_done", summary=cached.summary.as_dict(), removed=[])
                 cached.elapsed_s = time.monotonic() - started
                 return cached
 
@@ -161,15 +189,50 @@ class TranscriptPipeline:
             raise
 
         self.cache.put_transcript(result, language)
+        self._emit_transcript_done(result, cache_hit=False)
         if summarize:
             self.add_summary(result, language, use_cache=use_cache)
         return result
+
+    # ----------------------------------------------------------------- #
+    # Live events
+
+    def _emit(self, kind: str, **data) -> None:
+        """Send one event to the streaming caller. A broken listener never
+        breaks the run: the transcript matters more than the live view."""
+        if self._on_event is None:
+            return
+        try:
+            self._on_event(kind, data)
+        except Exception:  # noqa: BLE001
+            logger.exception("Event listener failed on %s", kind)
+
+    def _emit_segment(self, segment: Segment) -> None:
+        self._emit(
+            "segment",
+            start=round(segment.start, 3),
+            timestamp=segment.timestamp,
+            text=segment.text,
+        )
+
+    def _emit_transcript_done(self, result: TranscriptResult, cache_hit: bool) -> None:
+        # The final segments replace what was streamed: overlap trimming and
+        # sorting can make the authoritative list differ from the live one.
+        self._emit(
+            "transcript_done",
+            source=result.transcript.source.value,
+            provider=result.transcript.provider,
+            language=result.transcript.language,
+            cache_hit=cache_hit,
+            segments=[s.as_dict() for s in result.transcript.segments],
+        )
 
     def add_summary(
         self,
         result: TranscriptResult,
         target_language: str,
         use_cache: bool = True,
+        on_event: EventCallback | None = None,
     ) -> TranscriptResult:
         """Attach a summary to ``result``, in place, degrading rather than raising.
 
@@ -178,10 +241,25 @@ class TranscriptPipeline:
         already been paid for -- losing it because a second, optional stage
         failed would be the wrong trade.
         """
+        if on_event is None:
+            return self._add_summary(result, target_language, use_cache)
+        previous, self._on_event = self._on_event, on_event
+        try:
+            return self._add_summary(result, target_language, use_cache)
+        finally:
+            self._on_event = previous
+
+    def _add_summary(
+        self,
+        result: TranscriptResult,
+        target_language: str,
+        use_cache: bool,
+    ) -> TranscriptResult:
         summarizer = build_summarizer(self.config)
         if not summarizer.available:
             result.summary_error = summarizer.unavailable_reason
             logger.info("Skipping summary: %s", result.summary_error)
+            self._emit("summary_failed", reason=result.summary_error)
             return result
 
         # The summary key includes a fingerprint of the model and the prompt, so
@@ -195,29 +273,51 @@ class TranscriptPipeline:
             cached = self.cache.get_summary(video_id, target_language, model, prompt)
             if cached is not None:
                 result.summary = cached
+                self._emit("summary_start", model=cached.provider, cache_hit=True)
+                self._emit("summary_done", summary=cached.as_dict(), removed=[])
                 return result
 
         started = time.monotonic()
         logger.info("Summarising with %s", model)
+        self._emit("summary_start", model=model, cache_hit=False)
         try:
-            result.summary = summarizer.summarize(
-                result.transcript.segments,
-                target_language,
-                metadata=result.metadata,
-                source_language=result.transcript.language,
-            )
+            if self._on_event is not None:
+                result.summary = summarizer.summarize(
+                    result.transcript.segments,
+                    target_language,
+                    metadata=result.metadata,
+                    source_language=result.transcript.language,
+                    on_event=self._emit_raw,
+                )
+            else:
+                result.summary = summarizer.summarize(
+                    result.transcript.segments,
+                    target_language,
+                    metadata=result.metadata,
+                    source_language=result.transcript.language,
+                )
         except PipelineError as exc:
             result.summary_error = str(exc)
             logger.warning("Summary failed, keeping the transcript: %s", exc)
+            self._emit("summary_failed", reason=result.summary_error)
         except Exception as exc:  # noqa: BLE001 - an optional stage must not
             # take down a completed transcript run.
             logger.exception("Summary raised an unexpected error")
             result.summary_error = f"{type(exc).__name__}: {exc}"
+            self._emit("summary_failed", reason=result.summary_error)
         else:
             result.elapsed_s += time.monotonic() - started
             if result.summary is not None:
                 self.cache.put_summary(video_id, target_language, model, prompt, result.summary)
+                self._emit(
+                    "summary_done",
+                    summary=result.summary.as_dict(),
+                    removed=list(result.summary.removed),
+                )
         return result
+
+    def _emit_raw(self, kind: str, data: dict) -> None:
+        self._emit(kind, **data)
 
     def _walk_chain(
         self,
@@ -263,7 +363,11 @@ class TranscriptPipeline:
                 youtube_blocked = True
 
             if transcript is not None:
-                transcript = self._verify_speech(transcript)
+                try:
+                    transcript = self._verify_speech(transcript)
+                except NoSpeechDetected as exc:
+                    self._emit("transcript_rejected", source=source.name, reason=str(exc))
+                    raise
                 elapsed = time.monotonic() - started
                 logger.info(
                     "%s resolved via %s in %.1fs ($%.5f)",
@@ -301,6 +405,38 @@ class TranscriptPipeline:
         language: str,
     ) -> tuple[SourceAttempt, Transcript | None]:
         """Run one tier, converting whatever happens into an attempt record."""
+        emitted = 0
+
+        def on_segment(segment: Segment) -> None:
+            nonlocal emitted
+            emitted += 1
+            self._emit_segment(segment)
+
+        source.on_segment = on_segment if self._on_event is not None else None
+        try:
+            attempt, transcript = self._try_source_inner(source, metadata, language)
+        finally:
+            source.on_segment = None
+
+        if transcript is None and emitted:
+            # Part of a transcript is already on screen; say why it stopped
+            # before the next tier starts streaming underneath it.
+            self._emit(
+                "transcript_reset",
+                source=source.name,
+                reason=attempt.detail or "This method stopped partway",
+            )
+        elif transcript is not None and not emitted:
+            for segment in transcript.segments:
+                self._emit_segment(segment)
+        return attempt, transcript
+
+    def _try_source_inner(
+        self,
+        source: TranscriptSourceBase,
+        metadata: VideoMetadata,
+        language: str,
+    ) -> tuple[SourceAttempt, Transcript | None]:
         if not source.available:
             logger.info("Skipping %s: %s", source.name, source.unavailable_reason)
             return (

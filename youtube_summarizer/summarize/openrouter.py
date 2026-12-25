@@ -16,13 +16,15 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 
 import requests
 
 from ..errors import ConfigurationError, SummarizationFailed
 from ..models import KeyPoint, QuestionAnswer, Segment, Summary, VideoMetadata
-from .base import SummarizerBase
+from .base import SummarizerBase, SummaryEventCallback
 from .grounding import verify
+from .partial_json import parse_partial
 from .prompts import (
     SUMMARY_SCHEMA,
     build_system_prompt,
@@ -62,6 +64,7 @@ class OpenRouterSummarizer(SummarizerBase):
         target_language: str,
         metadata: VideoMetadata | None = None,
         source_language: str | None = None,
+        on_event: SummaryEventCallback | None = None,
     ) -> Summary:
         cfg = self.config.summary
         if not cfg.api_key:
@@ -86,11 +89,25 @@ class OpenRouterSummarizer(SummarizerBase):
         # down. A failure here is reported, never silently downgraded.
         for model in cfg.models:
             logger.info("Trying summary model %s", model)
+            shown = False
+
+            def on_partial(fields: dict, model: str = model) -> None:
+                nonlocal shown
+                shown = True
+                on_event("summary_partial", {"model": model, **fields})
+
             try:
-                payload, usage = self._request(model, target_language, user_message)
+                if on_event is None:
+                    payload, usage = self._request(model, target_language, user_message)
+                else:
+                    payload, usage = self._request_streaming(
+                        model, target_language, user_message, on_partial
+                    )
             except SummarizationFailed as exc:
                 logger.warning("Summary model %s failed: %s", model, exc)
                 last_error = str(exc)
+                if shown:
+                    on_event("summary_reset", {"model": model, "reason": last_error})
                 continue
 
             summary = _parse(payload, provider=f"openrouter:{model}")
@@ -101,8 +118,19 @@ class OpenRouterSummarizer(SummarizerBase):
             summary.transcript_truncated = truncated
 
             # The prompt asks the model not to invent timestamps; this checks.
+            written = list(summary.key_points)
             summary, report = verify(summary, segments)
             summary.grounding = report.as_dict()
+            kept = {point.point for point in summary.key_points}
+            summary.removed = [
+                {
+                    "timestamp": point.timestamp,
+                    "point": point.point,
+                    "reason": f"timestamp {point.timestamp} is not in the transcript",
+                }
+                for point in written
+                if point.point not in kept
+            ]
 
             logger.info(
                 "Summarised with %s in %.1fs: %d key points, %d questions, "
@@ -120,7 +148,31 @@ class OpenRouterSummarizer(SummarizerBase):
 
     # ----------------------------------------------------------------- #
 
-    def _request(self, model: str, target_language: str, user_message: str) -> tuple[dict, dict]:
+    def _request_streaming(
+        self,
+        model: str,
+        target_language: str,
+        user_message: str,
+        on_partial: Callable[[dict], None],
+    ) -> tuple[dict, dict]:
+        """Like :meth:`_request`, reporting the summary while it is written.
+
+        Falls back to one non-streamed call when the provider refuses to
+        stream, so streaming never costs a summary that would have worked.
+        """
+        try:
+            return self._request(model, target_language, user_message, on_partial=on_partial)
+        except _StreamingRefused as exc:
+            logger.info("%s would not stream (%s); asking without streaming", model, exc)
+            return self._request(model, target_language, user_message)
+
+    def _request(
+        self,
+        model: str,
+        target_language: str,
+        user_message: str,
+        on_partial: Callable[[dict], None] | None = None,
+    ) -> tuple[dict, dict]:
         """One chat completion, returning the parsed JSON payload and usage."""
         cfg = self.config.summary
         url = f"{cfg.base_url}/chat/completions"
@@ -149,18 +201,31 @@ class OpenRouterSummarizer(SummarizerBase):
             # reports measured spend instead of a rate-card estimate.
             "usage": {"include": True},
         }
+        streaming = on_partial is not None
+        if streaming:
+            body["stream"] = True
 
         for attempt in range(cfg.max_retries + 1):
             try:
                 response = requests.post(
-                    url, headers=headers, json=body, timeout=cfg.request_timeout_s
+                    url,
+                    headers=headers,
+                    json=body,
+                    timeout=cfg.request_timeout_s,
+                    stream=streaming,
                 )
             except requests.RequestException as exc:
                 last = f"could not reach OpenRouter: {exc}"
             else:
                 if response.status_code == 200:
+                    if streaming and "text/event-stream" in response.headers.get(
+                        "content-type", ""
+                    ):
+                        return _read_stream(response, on_partial)
                     return _extract(response.json())
                 last = f"HTTP {response.status_code}: {response.text[:300]}"
+                if streaming and response.status_code == 400:
+                    raise _StreamingRefused(last)
                 if response.status_code in (401, 403):
                     raise ConfigurationError(f"OpenRouter rejected the API key: {last}")
                 if response.status_code == 402:
@@ -176,6 +241,85 @@ class OpenRouterSummarizer(SummarizerBase):
                 time.sleep(2**attempt)
 
         raise SummarizationFailed(last)
+
+
+class _StreamingRefused(Exception):
+    """The provider rejected a streamed request it might accept unstreamed."""
+
+
+#: Re-parsing the growing JSON on every token is cheap, but sending each one
+#: to the page is not; this caps updates at roughly ten a second.
+_PARTIAL_INTERVAL_S = 0.1
+
+
+def _read_stream(
+    response: requests.Response, on_partial: Callable[[dict], None]
+) -> tuple[dict, dict]:
+    """Collect a server-sent chat-completion stream, reporting it as it grows.
+
+    The JSON is assembled from ``delta.content`` pieces; OpenRouter sends the
+    usage (with cost) in the final chunk, and errors that happen after the
+    response started arrive as a chunk with an ``error`` field rather than an
+    HTTP status.
+    """
+    content = ""
+    usage: dict = {}
+    finish_reason = None
+    last_sent: dict = {}
+    last_time = 0.0
+
+    def report(force: bool = False) -> None:
+        nonlocal last_sent, last_time
+        now = time.monotonic()
+        if not force and now - last_time < _PARTIAL_INTERVAL_S:
+            return
+        fields = {k: v for k, v in parse_partial(content).items() if k in _SHOWN_FIELDS}
+        if fields and fields != last_sent:
+            on_partial(fields)
+            last_sent, last_time = fields, now
+
+    try:
+        # Split bytes, then decode: requests would decode text/event-stream as
+        # Latin-1 and split on Unicode line breaks, and UTF-8 Arabic contains
+        # bytes (0x85) that Latin-1 reads as one, cutting chunks in half.
+        for raw in response.iter_lines():
+            line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            if not line or not line.startswith("data:"):
+                continue  # blank separators and ": OPENROUTER PROCESSING" keep-alives
+            data = line[len("data:") :].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            if chunk.get("error"):
+                error = chunk["error"]
+                message = error.get("message") if isinstance(error, dict) else error
+                raise SummarizationFailed(f"OpenRouter stream error: {message}")
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                piece = (choice.get("delta") or {}).get("content")
+                if piece:
+                    content += piece
+                    report()
+                finish_reason = choice.get("finish_reason") or finish_reason
+    except requests.RequestException as exc:
+        raise SummarizationFailed(f"OpenRouter stream broke off: {exc}") from exc
+    finally:
+        response.close()
+
+    report(force=True)
+    return _extract(
+        {
+            "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+            "usage": usage,
+        }
+    )
+
+
+_SHOWN_FIELDS = ("title", "summary", "key_points", "questions")
 
 
 def _extract(response: dict) -> tuple[dict, dict]:

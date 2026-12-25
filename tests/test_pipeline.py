@@ -507,3 +507,81 @@ class TestNetworkOutageIsNotAFinding:
         ).run(VIDEO_URL)
 
         assert result.transcript.provider == "third_party"
+
+
+class StreamThenFail(FakeSource):
+    """Shows two segments, then breaks -- like speech recognition losing a chunk."""
+
+    def fetch(self, metadata: VideoMetadata, target_language: str) -> Transcript:
+        self.calls += 1
+        self.emit_segments(
+            [Segment(start=0.0, duration=2.0, text="half"), Segment(2.0, 2.0, "way")]
+        )
+        raise CaptionsUnavailable("connection dropped")
+
+
+class TestStreamingEvents:
+    """What the page is told while a run is in progress."""
+
+    @staticmethod
+    def run_collecting(*sources: TranscriptSourceBase, config: Config) -> list[tuple[str, dict]]:
+        events: list[tuple[str, dict]] = []
+        pipeline(*sources, config=config).run(
+            VIDEO_URL, use_cache=False, on_event=lambda kind, data: events.append((kind, data))
+        )
+        return events
+
+    def test_segments_arrive_before_the_transcript_is_done(self) -> None:
+        config = Config()
+        events = self.run_collecting(FakeSource(config, name="captions"), config=config)
+        kinds = [kind for kind, _ in events]
+        assert kinds == ["segment", "transcript_done"]
+        assert events[0][1]["text"] == SPEECH
+        assert events[-1][1]["provider"] == "captions"
+        assert events[-1][1]["cache_hit"] is False
+
+    def test_a_tier_that_fails_partway_is_taken_back_with_the_reason(self) -> None:
+        config = Config()
+        events = self.run_collecting(
+            StreamThenFail(config, name="speech"),
+            FakeSource(config, name="third_party"),
+            config=config,
+        )
+        kinds = [kind for kind, _ in events]
+        assert kinds == ["segment", "segment", "transcript_reset", "segment", "transcript_done"]
+        reset = events[2][1]
+        assert reset["source"] == "speech"
+        assert "connection dropped" in reset["reason"]
+
+    def test_a_tier_that_fails_before_showing_anything_is_not_reset(self) -> None:
+        config = Config()
+        events = self.run_collecting(
+            FakeSource(config, name="captions", raises=CaptionsUnavailable("none")),
+            FakeSource(config, name="third_party"),
+            config=config,
+        )
+        assert "transcript_reset" not in [kind for kind, _ in events]
+
+    def test_speechless_text_is_shown_then_rejected(self) -> None:
+        config = Config()
+        events: list[tuple[str, dict]] = []
+        with pytest.raises(NoSpeechDetected):
+            pipeline(
+                FakeSource(config, name="captions", text="[Music] [Music]"), config=config
+            ).run(
+                VIDEO_URL, use_cache=False, on_event=lambda kind, data: events.append((kind, data))
+            )
+        kinds = [kind for kind, _ in events]
+        assert kinds == ["segment", "transcript_rejected"]
+        assert events[1][1]["reason"]
+
+    def test_a_broken_listener_does_not_break_the_run(self) -> None:
+        config = Config()
+
+        def explode(kind: str, data: dict) -> None:
+            raise RuntimeError("page went away")
+
+        result = pipeline(FakeSource(config, name="captions"), config=config).run(
+            VIDEO_URL, use_cache=False, on_event=explode
+        )
+        assert result.transcript.provider == "captions"

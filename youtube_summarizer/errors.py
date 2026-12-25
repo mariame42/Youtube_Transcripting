@@ -119,6 +119,16 @@ class TranscriptionFailed(SourceUnavailable):
     code = "transcription_failed"
 
 
+class ASRKeyRejected(TranscriptionFailed):
+    """The speech-to-text provider refused the API key.
+
+    Every later chunk would be refused the same way, so the chunk loop stops
+    on this instead of paying the upload again for each one.
+    """
+
+    code = "asr_key_rejected"
+
+
 # --------------------------------------------------------------------------- #
 # Operator-facing
 # --------------------------------------------------------------------------- #

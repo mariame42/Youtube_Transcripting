@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from youtube_summarizer.asr import build_backend
 from youtube_summarizer.config import PROJECT_ROOT, Config
 from youtube_summarizer.errors import PipelineError
 from youtube_summarizer.pipeline import TranscriptPipeline
@@ -42,21 +45,60 @@ METHOD_LABELS = {
     "ytdlp_captions": "YouTube captions via yt-dlp",
     "supadata": "Supadata transcript API",
     "speech_recognition": "Speech recognition (audio to text)",
+    "elevenlabs": "Speech recognition with ElevenLabs Scribe",
+    "local_whisper": "Speech recognition with local Whisper",
 }
+
+#: Methods that are the speech-recognition tier pinned to one engine, so the
+#: page can offer a single engine instead of the configured preference order.
+SPEECH_ENGINES = {"elevenlabs": "elevenlabs", "local_whisper": "local"}
+_DEFAULT_ENGINE_IDS = {"elevenlabs": "elevenlabs:scribe_v2", "local": "local:faster-whisper"}
+
+
+def speech_engine_id(config: Config, provider: str) -> str:
+    """The configured ``provider:model`` id for ``provider``, or its default."""
+    for backend_id in [*config.asr.arabic_backends, *config.asr.backends]:
+        if backend_id.split(":", 1)[0] == provider:
+            return backend_id
+    return _DEFAULT_ENGINE_IDS[provider]
+
+
+def how_to_enable(reason: str) -> str:
+    """A setup reason plus the step that fixes it."""
+    if reason.endswith("is not set"):
+        return f"{reason}. Add it to the .env file, then restart the server (make ui)."
+    if reason.startswith("Disabled via "):
+        flag = reason.removeprefix("Disabled via ")
+        return f"It is turned off. Set {flag}=true in .env, then restart the server (make ui)."
+    if "not installed" in reason:
+        return f"{reason}. Run make install-asr, then restart the server (make ui)."
+    return reason
 
 
 def available_options(config: Config | None = None) -> dict:
     """Methods and summary models that can actually run on this machine."""
     config = config or Config.from_env()
-    methods = [{"id": "auto", "label": METHOD_LABELS["auto"]}]
+    methods = [{"id": "auto", "label": METHOD_LABELS["auto"], "available": True, "reason": ""}]
+
+    def add(method: str, available: bool, reason: str) -> None:
+        methods.append(
+            {
+                "id": method,
+                "label": METHOD_LABELS.get(method, method),
+                "available": available,
+                "reason": "" if available else how_to_enable(reason),
+            }
+        )
+
     for source in build_chain(config):
-        if source.available:
-            methods.append(
-                {
-                    "id": source.name,
-                    "label": METHOD_LABELS.get(source.name, source.name),
-                }
-            )
+        add(source.name, source.available, source.unavailable_reason)
+        if source.name == "speech_recognition":
+            for method, provider in SPEECH_ENGINES.items():
+                backend = build_backend(speech_engine_id(config, provider), config.asr)
+                if not source.available:
+                    add(method, False, source.unavailable_reason)
+                else:
+                    add(method, backend.available, backend.unavailable_reason)
 
     models: list[str] = []
     if config.summary.enabled and config.summary.configured:
@@ -131,10 +173,56 @@ def friendly_step(message: str) -> str | None:
 
 
 class _ProgressLogHandler(logging.Handler):
+    def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
+        super().__init__()
+        self.on_step = on_step
+
     def emit(self, record: logging.LogRecord) -> None:
         step = friendly_step(record.getMessage())
         if step:
             set_progress(step)
+            if self.on_step is not None:
+                self.on_step(step)
+
+
+#: Event that stamps each timing, and the timing it stamps. The first matching
+#: event wins, so "first shown" means the first segment, not the latest.
+_TIMING_EVENTS = {
+    "segment": "transcript_first_s",
+    "transcript_done": "transcript_done_s",
+    "summary_start": "summary_start_s",
+    "summary_partial": "summary_first_s",
+    "summary_done": "summary_end_s",
+    "summary_failed": "summary_end_s",
+}
+
+TIMING_KEYS = (
+    "transcript_first_s",
+    "transcript_done_s",
+    "summary_start_s",
+    "summary_first_s",
+    "summary_end_s",
+)
+
+
+class Timeline:
+    """Seconds since the request started at which each stage was reached."""
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.marks: dict[str, float] = {}
+
+    def record(self, kind: str) -> None:
+        key = _TIMING_EVENTS.get(kind)
+        if key and key not in self.marks:
+            self.marks[key] = round(time.monotonic() - self.started, 2)
+        # A summary that arrives whole (cache hit, non-streaming model) has its
+        # first text at the same moment it ends.
+        if kind == "summary_done" and "summary_first_s" not in self.marks:
+            self.marks["summary_first_s"] = self.marks["summary_end_s"]
+
+    def as_dict(self) -> dict:
+        return {key: self.marks.get(key) for key in TIMING_KEYS}
 
 
 ERROR_MESSAGES = {
@@ -165,6 +253,8 @@ def short_attempt_detail(attempt: dict) -> str:
         return "Skipped because YouTube blocked this computer"
     if code == "blocked_by_youtube":
         return "YouTube blocked this computer"
+    if "rejected the api key" in lowered:
+        return "API key rejected"
     if "timed out" in lowered or "timeout" in lowered:
         return "Timed out"
     if "could not reach" in lowered:
@@ -178,6 +268,28 @@ def short_attempt_detail(attempt: dict) -> str:
     if detail:
         return "Did not work"
     return outcome or "Did not work"
+
+
+_KEY_REJECTED = re.compile(r"(\w+ rejected the API key)\. (Check \w+ in \.env)")
+
+
+def _speech_failure_reason(detail: str) -> str:
+    """The part of a speech-to-text failure a person can act on."""
+    rejected = _KEY_REJECTED.search(detail)
+    if rejected:
+        return f"{rejected.group(1)}. {rejected.group(2)}"
+    if "out of credit" in detail.lower() or "quota" in detail.lower():
+        return "the speech-to-text service is out of credit"
+    return "speech-to-text failed"
+
+
+def relabel_speech_attempts(attempts: list[dict], method: str) -> list[dict]:
+    """Name the engine the user picked instead of the generic speech tier."""
+    if method in SPEECH_ENGINES:
+        for attempt in attempts:
+            if attempt.get("source") == "speech_recognition":
+                attempt["source"] = method
+    return attempts
 
 
 def friendly_error(
@@ -195,11 +307,14 @@ def friendly_error(
             reasons.append("Supadata timed out")
         elif any(a.get("source") == "supadata" and a.get("outcome") == "failed" for a in attempts):
             reasons.append("Supadata did not return a transcript")
-        if any(
-            a.get("source") == "speech_recognition" and a.get("outcome") == "failed"
+        speech_failures = [
+            str(a.get("detail") or "")
             for a in attempts
-        ):
-            reasons.append("speech-to-text failed")
+            if a.get("source") in ("speech_recognition", *SPEECH_ENGINES)
+            and a.get("outcome") == "failed"
+        ]
+        if speech_failures:
+            reasons.append(_speech_failure_reason(speech_failures[-1]))
         if reasons:
             return "Could not get a transcript. " + ". ".join(reasons) + "."
         return "Could not get a transcript from any method."
@@ -233,8 +348,36 @@ def method_used(report: dict) -> str:
     return report.get("error") or "Failed"
 
 
-def run_job(payload: dict) -> dict:
-    """Run one UI request and always return a JSON-serialisable report."""
+def run_job(payload: dict, send: Callable[[str, dict], None] | None = None) -> dict:
+    """Run one UI request and always return a JSON-serialisable report.
+
+    With ``send``, every pipeline event is forwarded as it happens, and the
+    report carries the timings of each stage.
+    """
+    timeline = Timeline()
+
+    def on_event(kind: str, data: dict) -> None:
+        timeline.record(kind)
+        if send is not None:
+            send(kind, data)
+
+    report = _run_job(payload, on_event, send)
+    report["timings"] = timeline.as_dict()
+    return report
+
+
+def run_job_stream(payload: dict, send: Callable[[str, dict], None]) -> dict:
+    """Stream one run through ``send``, ending with a ``done`` event."""
+    report = run_job(payload, send)
+    send("done", report)
+    return report
+
+
+def _run_job(
+    payload: dict,
+    on_event: Callable[[str, dict], None],
+    send: Callable[[str, dict], None] | None,
+) -> dict:
     url = str(payload.get("url") or "").strip()
     language = str(payload.get("lang") or "en").lower()
     method = str(payload.get("method") or "auto")
@@ -247,11 +390,13 @@ def run_job(payload: dict) -> dict:
 
     config = Config.from_env()
     options = available_options(config)
-    allowed_methods = {item["id"] for item in options["methods"]}
-    if method not in allowed_methods:
+    offered = {item["id"]: item for item in options["methods"]}
+    if method not in offered:
+        return {"ok": False, "error": f"Unknown transcript method {method!r}", "attempts": []}
+    if not offered[method]["available"]:
         return {
             "ok": False,
-            "error": f"Transcript method {method!r} is not available",
+            "error": f"{offered[method]['label']} can't be used. {offered[method]['reason']}",
             "attempts": [],
         }
     if model and model != "auto" and model not in options["models"]:
@@ -259,13 +404,20 @@ def run_job(payload: dict) -> dict:
     if model and model != "auto":
         config.summary.models = [model]
 
+    if method in SPEECH_ENGINES:
+        engine = speech_engine_id(config, SPEECH_ENGINES[method])
+        config.asr.backends = [engine]
+        config.asr.arabic_backends = [engine]
+
     sources = build_chain(config)
     if method != "auto":
-        sources = [source for source in sources if source.name == method]
+        source_name = "speech_recognition" if method in SPEECH_ENGINES else method
+        sources = [source for source in sources if source.name == source_name]
 
     started = time.monotonic()
     pipeline = TranscriptPipeline(config=config, sources=sources)
-    handler = _ProgressLogHandler()
+    on_step = (lambda step: send("step", {"step": step})) if send is not None else None
+    handler = _ProgressLogHandler(on_step)
     pipeline_logger = logging.getLogger("youtube_summarizer")
     pipeline_logger.addHandler(handler)
     set_progress("Looking up the video", running=True)
@@ -276,9 +428,12 @@ def run_job(payload: dict) -> dict:
                 language,
                 summarize=True,
                 use_cache=(method == "auto"),
+                on_event=on_event,
             )
         except PipelineError as exc:
-            attempts = [a.as_dict() for a in getattr(exc, "attempts", [])]
+            attempts = relabel_speech_attempts(
+                [a.as_dict() for a in getattr(exc, "attempts", [])], method
+            )
             code = getattr(exc, "code", "error")
             report = {
                 "ok": False,
@@ -293,6 +448,7 @@ def run_job(payload: dict) -> dict:
             return report
 
         data = result.as_dict(include_segments=True, include_summary=True)
+        relabel_speech_attempts(data.get("attempts") or [], method)
         data["ok"] = True
         data["error"] = None
         if data.get("summary_error"):
@@ -339,6 +495,7 @@ def append_log(report: dict, request: dict, path: Path | None = None) -> dict:
         "attempts": report.get("attempts") or [],
         "cache_hit": bool(report.get("cache_hit")),
         "method_used": report.get("method_used") or method_used(report),
+        "timings": report.get("timings") or {},
     }
     with _LOG_LOCK:
         log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -372,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        if path != "/api/run":
+        if path not in {"/api/run", "/api/run/stream"}:
             self._json(404, {"error": "not found"})
             return
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -380,6 +537,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             self._json(400, {"ok": False, "error": "Invalid JSON", "attempts": []})
+            return
+        if path == "/api/run/stream":
+            self._stream(payload)
             return
         try:
             report = run_job(payload)
@@ -392,6 +552,39 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("url"):
                 append_log(report, payload)
             self._json(500, report)
+
+    def _stream(self, payload: dict) -> None:
+        """Server-sent events: one ``data:`` line per pipeline event."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        lock = threading.Lock()
+        connected = True
+
+        def send(kind: str, data: dict) -> None:
+            nonlocal connected
+            if not connected:
+                return
+            body = json.dumps({"type": kind, **data}, ensure_ascii=False)
+            with lock:
+                try:
+                    self.wfile.write(f"data: {body}\n\n".encode())
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    # The page went away; finish the run so it is still logged.
+                    connected = False
+
+        try:
+            report = run_job_stream(payload, send)
+        except Exception:  # noqa: BLE001 - UI must report, not crash
+            logger.exception("UI stream run failed")
+            report = {"ok": False, "error": "Could not finish this run. Try again.", "attempts": []}
+            send("done", report)
+        if payload.get("url"):
+            append_log(report, payload)
 
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

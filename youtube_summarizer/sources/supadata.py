@@ -117,6 +117,7 @@ class SupadataSource(TranscriptSourceBase):
             language,
             metadata.video_id,
         )
+        self.emit_segments(segments)
         return Transcript(
             video_id=metadata.video_id,
             segments=segments,

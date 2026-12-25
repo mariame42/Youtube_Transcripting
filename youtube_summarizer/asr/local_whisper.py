@@ -80,7 +80,13 @@ class LocalWhisperBackend(ASRBackend):
             # Decode with our own ffmpeg rather than letting faster-whisper open
             # the file through PyAV; see audio.decode_pcm for why.
             samples = decode_pcm(path, self.audio_config)
-            segments, info = self._run(model, samples, language, vad=self.config.local_vad_filter)
+            segments, info = self._run(
+                model,
+                samples,
+                language,
+                vad=self.config.local_vad_filter,
+                on_segment=self.on_segment,
+            )
 
             # Silero VAD is trained on speech and rejects singing over dense
             # instrumentation outright -- on a music video it discards 100% of
@@ -89,7 +95,9 @@ class LocalWhisperBackend(ASRBackend):
             # retry once on the raw audio before believing there is no speech.
             if not segments and self.config.local_vad_filter:
                 logger.info("VAD removed all audio in %s; retrying without it", path.name)
-                segments, info = self._run(model, samples, language, vad=False)
+                segments, info = self._run(
+                    model, samples, language, vad=False, on_segment=self.on_segment
+                )
         except DependencyMissing:
             raise
         except Exception as exc:
@@ -105,7 +113,7 @@ class LocalWhisperBackend(ASRBackend):
         )
 
     @staticmethod
-    def _run(model, samples, language: str | None, vad: bool):
+    def _run(model, samples, language: str | None, vad: bool, on_segment=None):
         raw_segments, info = model.transcribe(
             samples,
             language=language,
@@ -116,13 +124,19 @@ class LocalWhisperBackend(ASRBackend):
             # source language a lie.
             task="transcribe",
         )
-        segments = [
-            Segment(
+        # faster-whisper decodes lazily: each iteration of this generator is
+        # the model working on the next stretch of audio, so handing segments
+        # out here is what makes the text appear while it is still running.
+        segments: list[Segment] = []
+        for s in raw_segments:
+            if not (s.text and s.text.strip()):
+                continue
+            segment = Segment(
                 start=float(s.start),
                 duration=max(float(s.end) - float(s.start), 0.0),
                 text=s.text.strip(),
             )
-            for s in raw_segments
-            if s.text and s.text.strip()
-        ]
+            segments.append(segment)
+            if on_segment is not None:
+                on_segment(segment)
         return segments, info

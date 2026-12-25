@@ -14,7 +14,7 @@
     label { display: block; margin: 8px 0 4px; font-size: 0.9rem; }
     input, select, button { font: inherit; padding: 6px 8px; }
     input[type="url"], select { width: 100%; box-sizing: border-box; }
-    .row { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 12px; align-items: end; }
+    .row { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 12px; align-items: start; }
     @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
     /* One primary action per screen. The button that starts the work is filled;
        everything else is outlined, so "what do I press" is answered by looking
@@ -35,6 +35,8 @@
     .hint { font-size: 0.8rem; color: #555; margin: 6px 0 0; }
     .muted { color: #555; }
     .error { color: #a40000; }
+    option.unavailable, select.unavailable { color: #999; }
+    select.unavailable option:not(.unavailable) { color: #222; }
     .table-wrap { overflow-x: auto; max-width: 100%; }
     table { width: max-content; min-width: 100%; border-collapse: collapse; }
     th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; font-size: 0.85rem; vertical-align: top; }
@@ -44,6 +46,13 @@
     .ts { color: #555; margin-right: 8px; }
     [dir="rtl"] .ts { margin-right: 0; margin-left: 8px; }
     ul { padding-left: 18px; }
+    /* Streamed content that was later taken back stays visible, so the reader
+       sees what was removed and why instead of it silently vanishing. */
+    .removed { text-decoration: line-through; color: #888; }
+    .reason { color: #a40000; font-size: 0.85rem; margin: 4px 0 10px; }
+    .live-tag { font-size: 0.8rem; color: #555; font-weight: normal; margin-left: 8px; }
+    .block + .block { border-top: 1px dashed #ddd; padding-top: 8px; margin-top: 8px; }
+    .timeline td:first-child { white-space: nowrap; }
     .samples { margin-top: 16px; }
     .samples-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
     .samples h2 { font-size: 0.95rem; margin: 0; }
@@ -72,7 +81,8 @@
       </div>
       <div>
         <label for="method">Transcript method</label>
-        <select id="method"></select>
+        <select id="method" aria-describedby="methodHint" onchange="methodProblem() ? loadOptions() : showMethodProblem()"></select>
+        <p id="methodHint" class="hint error" role="alert" hidden></p>
       </div>
       <div>
         <label for="model">Summary model</label>
@@ -185,19 +195,47 @@
       youtube_captions: "YouTube captions via youtube-transcript-api",
       ytdlp_captions: "YouTube captions via yt-dlp",
       supadata: "Supadata transcript API",
-      speech_recognition: "Speech recognition (audio to text)"
+      speech_recognition: "Speech recognition (audio to text)",
+      elevenlabs: "Speech recognition with ElevenLabs Scribe",
+      local_whisper: "Speech recognition with local Whisper"
     };
 
     async function loadOptions() {
       const res = await fetch("/api/options");
       const data = await res.json();
-      fillSelect("method", data.methods.map(m => [m.id, m.label]));
+      const methodSelect = document.getElementById("method");
+      const chosen = methodSelect.value;
+      methodOptions = Object.fromEntries(data.methods.map(m => [m.id, m]));
+      methodSelect.innerHTML = data.methods.map(m => m.available
+        ? `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`
+        : `<option value="${escapeHtml(m.id)}" class="unavailable">${escapeHtml(m.label)} (not set up)</option>`
+      ).join("");
+      if (chosen in methodOptions) methodSelect.value = chosen;
+      showMethodProblem();
       if (data.models.length) {
         fillSelect("model", [["auto", "Auto: try models in order"], ...data.models.map(m => [m, modelLabel(m)])]);
       } else {
         fillSelect("model", [["", "Summary unavailable"]]);
         document.getElementById("model").disabled = true;
       }
+    }
+
+    let methodOptions = {};
+
+    /* Methods that are not set up stay in the list, greyed, so people can see
+       they exist; picking one explains what is missing instead of running. */
+    function methodProblem() {
+      const option = methodOptions[document.getElementById("method").value];
+      return option && !option.available ? `${option.label} can't be used. ${option.reason}` : "";
+    }
+
+    function showMethodProblem() {
+      const select = document.getElementById("method");
+      const hint = document.getElementById("methodHint");
+      const problem = methodProblem();
+      select.classList.toggle("unavailable", Boolean(problem));
+      hint.textContent = problem;
+      hint.hidden = !problem;
     }
 
     function modelLabel(id) {
@@ -266,6 +304,7 @@
           <td class="nowrap">${entry.ok ? "ok" : "failed"}</td>
           <td class="nowrap">${Number(entry.elapsed_s || 0).toFixed(2)}s</td>
           <td class="nowrap">${money(entry.cost_usd)}</td>
+          ${timingLabels.map(([key]) => `<td class="nowrap">${timingText(entry.timings, key)}</td>`).join("")}
         </tr>`).join("");
       logEl.innerHTML = `
         <div class="card">
@@ -273,7 +312,7 @@
           <p class="muted">Saved in logs/runs.json and kept after restarts.</p>
           <div class="table-wrap">
           <table>
-            <thead><tr><th class="nowrap">When</th><th>URL</th><th class="nowrap">Lang</th><th>Requested</th><th>Method used</th><th class="nowrap">Cache</th><th>Error</th><th class="nowrap">Result</th><th class="nowrap">Time</th><th class="nowrap">Cost</th></tr></thead>
+            <thead><tr><th class="nowrap">When</th><th>URL</th><th class="nowrap">Lang</th><th>Requested</th><th>Method used</th><th class="nowrap">Cache</th><th>Error</th><th class="nowrap">Result</th><th class="nowrap">Time</th><th class="nowrap">Cost</th>${timingLabels.map(([, label]) => `<th class="nowrap">${label}</th>`).join("")}</tr></thead>
             <tbody>${rows}</tbody>
           </table>
           </div>
@@ -297,6 +336,7 @@
         return "Skipped because YouTube blocked this computer";
       }
       if (code === "blocked_by_youtube") return "YouTube blocked this computer";
+      if (detail.includes("rejected the api key")) return "API key rejected";
       if (detail.includes("timed out") || detail.includes("timeout")) return "Timed out";
       if (detail.includes("could not reach")) return "Could not connect";
       if (detail.includes("unavailable") || detail.includes("206")) return "No transcript available";
@@ -305,64 +345,198 @@
       return "Did not work";
     }
 
-    function renderResult(report) {
-      const lang = document.getElementById("lang").value;
-      const summaryDir = lang === "ar" ? "rtl" : "ltr";
-      const transcriptDir = String((report.transcript || {}).language || "").startsWith("ar") ? "rtl" : "ltr";
-      if (!report.ok) {
-        const attempts = (report.attempts || []).map(a =>
-          `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(shortAttempt(a))}</li>`
-        ).join("");
-        resultEl.innerHTML = `<div class="card error">Method used: <strong>${escapeHtml(chosenMethod(report))}</strong>${report.cache_hit ? "<br>This run used a saved result. The method above is the original source." : ""}<br>${escapeHtml(report.error || "Failed")}${attempts ? `<ul>${attempts}</ul>` : ""}</div>`;
-        return;
-      }
-      const t = report.transcript || {};
-      const segs = (t.segments || []).map(s =>
-        `<p class="seg"><span class="ts">[${escapeHtml(s.timestamp)}]</span>${escapeHtml(s.text)}</p>`
-      ).join("");
-      let summaryHtml = "";
-      if (report.summary) {
-        const s = report.summary;
-        const points = (s.key_points || []).map(p =>
-          `<li><span class="ts">[${escapeHtml(p.timestamp)}]</span>${escapeHtml(p.point)}</li>`
-        ).join("");
-        const questions = (s.questions || []).map(q =>
-          `<li><strong>${escapeHtml(q.question)}</strong><br>${escapeHtml(q.answer)}</li>`
-        ).join("");
-        summaryHtml = `
-          <div class="card" dir="${summaryDir}">
-            <h2>${escapeHtml(s.title || "Summary")}</h2>
-            <p>${escapeHtml(s.summary)}</p>
-            <h3>Key points</h3>
-            <ul>${points}</ul>
-            <h3>Q&A</h3>
-            <ul>${questions}</ul>
-          </div>`;
-      } else if (report.summary_error) {
-        summaryHtml = `<div class="card error">Summary: ${escapeHtml(report.summary_error)}</div>`;
-      }
-      const attempts = (report.attempts || []).map(a =>
+    function attemptsHtml(report) {
+      const items = (report.attempts || []).map(a =>
         `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(shortAttempt(a))}</li>`
       ).join("");
-      resultEl.innerHTML = `
+      return items ? `<ul>${items}</ul>` : "";
+    }
+
+    function infoHtml(report) {
+      if (!report.ok) {
+        return `<div class="card error">Method used: <strong>${escapeHtml(chosenMethod(report))}</strong>${report.cache_hit ? "<br>This run used a saved result. The method above is the original source." : ""}<br>${escapeHtml(report.error || "Failed")}${attemptsHtml(report)}</div>`;
+      }
+      return `
         <div class="card">
           Time: ${Number(report.elapsed_s || 0).toFixed(2)}s
           · Cost: ${money(report.cost_usd)}<br>
           Method used: <strong>${escapeHtml(chosenMethod(report))}</strong><br>
           Summary model used: <strong>${escapeHtml(chosenModel(report))}</strong>
           ${report.cache_hit ? "<br>This run loaded a saved transcript. The method above is the original source." : ""}
-          ${attempts ? `<ul>${attempts}</ul>` : ""}
+          ${attemptsHtml(report)}
+        </div>`;
+    }
+
+    function segmentHtml(s) {
+      return `<p class="seg"><span class="ts">[${escapeHtml(s.timestamp)}]</span>${escapeHtml(s.text)}</p>`;
+    }
+
+    function summaryBodyHtml(s, removed) {
+      const points = (s.key_points || []).map(p =>
+        `<li><span class="ts">[${escapeHtml(p.timestamp)}]</span>${escapeHtml(p.point)}</li>`
+      );
+      for (const r of removed || []) {
+        const ts = r.timestamp ? `[${escapeHtml(r.timestamp)}] ` : "";
+        points.push(`<li><span class="removed">${ts}${escapeHtml(r.point)}</span><div class="reason">Removed: ${escapeHtml(r.reason)}</div></li>`);
+      }
+      const questions = (s.questions || []).map(q =>
+        `<li><strong>${escapeHtml(q.question)}</strong><br>${escapeHtml(q.answer || "")}</li>`
+      ).join("");
+      return `
+        <h2>${escapeHtml(s.title || "Summary")}</h2>
+        <p>${escapeHtml(s.summary || "")}</p>
+        ${points.length ? `<h3>Key points</h3><ul>${points.join("")}</ul>` : ""}
+        ${questions ? `<h3>Q&A</h3><ul>${questions}</ul>` : ""}`;
+    }
+
+    const timingLabels = [
+      ["transcript_first_s", "Transcript first shown"],
+      ["transcript_done_s", "Transcript complete"],
+      ["summary_start_s", "Summary start"],
+      ["summary_first_s", "Summary first text"],
+      ["summary_end_s", "Summary end"]
+    ];
+    function timingText(timings, key) {
+      const value = (timings || {})[key];
+      return value == null ? "-" : Number(value).toFixed(2) + "s";
+    }
+
+    const timingEvents = {
+      segment: "transcript_first_s",
+      transcript_done: "transcript_done_s",
+      summary_start: "summary_start_s",
+      summary_partial: "summary_first_s",
+      summary_done: "summary_end_s",
+      summary_failed: "summary_end_s"
+    };
+
+    /* One run's live view. Each stage writes into its own card, and anything
+       taken back is struck through with the reason rather than removed. */
+    function createLiveView() {
+      const lang = document.getElementById("lang").value;
+      resultEl.innerHTML = `
+        <div id="liveInfo"></div>
+        <div class="card"><strong>Timeline</strong><table class="timeline"><tbody id="liveTimeline"></tbody></table></div>
+        <div class="card" id="liveTranscriptCard">
+          <h2>Transcript <span class="live-tag" id="liveTranscriptTag">waiting…</span></h2>
+          <div id="liveTranscript"><div class="block"></div></div>
         </div>
-        <div class="card" dir="${transcriptDir}">
-          <h2>Transcript</h2>
-          ${segs || "<p class='muted'>No segments</p>"}
-        </div>
-        ${summaryHtml}`;
+        <div class="card" id="liveSummaryCard" dir="${lang === "ar" ? "rtl" : "ltr"}" hidden>
+          <div id="liveSummary"><div class="block"></div></div>
+        </div>`;
+      const started = performance.now();
+      const marks = {};
+      const transcriptEl = document.getElementById("liveTranscript");
+      const transcriptTag = document.getElementById("liveTranscriptTag");
+      const summaryCard = document.getElementById("liveSummaryCard");
+      const summaryEl = document.getElementById("liveSummary");
+      const timelineEl = document.getElementById("liveTimeline");
+      const current = el => el.lastElementChild;
+
+      function renderTimeline(values) {
+        timelineEl.innerHTML = timingLabels.map(([key, label]) =>
+          `<tr><td>${label}</td><td>${timingText(values, key)}</td></tr>`
+        ).join("");
+      }
+
+      function strike(container, reason) {
+        const block = current(container);
+        block.classList.add("removed");
+        container.insertAdjacentHTML("beforeend", `<div class="reason">Removed: ${escapeHtml(reason)}</div><div class="block"></div>`);
+      }
+
+      renderTimeline(marks);
+
+      return function handle(ev) {
+        const key = timingEvents[ev.type];
+        if (key && marks[key] == null) {
+          marks[key] = (performance.now() - started) / 1000;
+          if (ev.type === "summary_done" && marks.summary_first_s == null) marks.summary_first_s = marks[key];
+          renderTimeline(marks);
+        }
+        switch (ev.type) {
+          case "segment":
+            transcriptTag.textContent = "in progress…";
+            current(transcriptEl).insertAdjacentHTML("beforeend", segmentHtml(ev));
+            break;
+          case "transcript_reset":
+            strike(transcriptEl, `${methodLabels[ev.source] || ev.source} stopped partway. ${ev.reason}`);
+            break;
+          case "transcript_rejected":
+            transcriptTag.textContent = "rejected";
+            strike(transcriptEl, ev.reason);
+            current(transcriptEl).remove();
+            break;
+          case "transcript_done":
+            transcriptTag.textContent = ev.cache_hit ? "complete (from cache)" : "complete";
+            current(transcriptEl).innerHTML = (ev.segments || []).map(segmentHtml).join("")
+              || "<p class='muted'>No segments</p>";
+            transcriptEl.closest(".card").dir = String(ev.language || "").startsWith("ar") ? "rtl" : "ltr";
+            break;
+          case "summary_start":
+            summaryCard.hidden = false;
+            current(summaryEl).innerHTML = `<p class="muted">Writing the summary${ev.cache_hit ? "" : " with " + escapeHtml(modelLabel(String(ev.model || "").replace(/^openrouter:/, "")))}…</p>`;
+            break;
+          case "summary_partial":
+            current(summaryEl).innerHTML = summaryBodyHtml(ev);
+            break;
+          case "summary_reset":
+            strike(summaryEl, `${modelLabel(ev.model)} failed, trying the next model. ${ev.reason}`);
+            break;
+          case "summary_done":
+            current(summaryEl).innerHTML = summaryBodyHtml(ev.summary || {}, ev.removed);
+            break;
+          case "summary_failed":
+            summaryCard.hidden = false;
+            current(summaryEl).innerHTML = `<p class="error">Summary: ${escapeHtml(ev.reason)}</p>`;
+            break;
+          case "done":
+            if (ev.timings) renderTimeline(ev.timings);
+            document.getElementById("liveInfo").innerHTML = infoHtml(ev);
+            if (!ev.ok && !transcriptEl.querySelector(".seg")) {
+              document.getElementById("liveTranscriptCard").hidden = true;
+            }
+            if (ev.summary_error && ev.ok) {
+              summaryCard.hidden = false;
+              current(summaryEl).innerHTML = `<p class="error">Summary: ${escapeHtml(ev.summary_error)}</p>`;
+            }
+            break;
+        }
+      };
+    }
+
+    async function readEvents(res, onEvent) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf("\n\n")) >= 0) {
+          const chunk = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          for (const line of chunk.split("\n")) {
+            if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+          }
+        }
+      }
     }
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      resultEl.innerHTML = "";
+      // The list may predate a key added to .env and a server restart, so
+      // ask again before refusing.
+      if (methodProblem()) await loadOptions();
+      const problem = methodProblem();
+      if (problem) {
+        showMethodProblem();
+        resultEl.innerHTML = `<div class="card error">${escapeHtml(problem)}</div>`;
+        statusEl.textContent = "";
+        document.getElementById("method").focus();
+        return;
+      }
       logEl.hidden = true;
       document.body.classList.remove("logs-open");
       setLogsExpanded(false);
@@ -375,18 +549,12 @@
         statusEl.textContent = step + " · " + ((Date.now() - started) / 1000).toFixed(1) + "s";
       };
       showProgress();
-      timer = setInterval(async () => {
-        try {
-          const progress = await fetch("/api/progress").then(r => r.json());
-          if (progress.step) step = progress.step;
-        } catch (_err) {
-          // Keep the last known step if a poll fails.
-        }
-        showProgress();
-      }, 250);
+      timer = setInterval(showProgress, 200);
+      const handle = createLiveView();
+      lastReport = null;
 
       try {
-        const res = await fetch("/api/run", {
+        const res = await fetch("/api/run/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -396,16 +564,24 @@
             model: document.getElementById("model").value
           })
         });
-        lastReport = await res.json();
+        await readEvents(res, ev => {
+          if (ev.type === "step") {
+            step = ev.step;
+            showProgress();
+            return;
+          }
+          if (ev.type === "done") lastReport = ev;
+          handle(ev);
+        });
+        if (!lastReport) throw new Error("The connection closed before the run finished.");
         const took = lastReport.elapsed_s ?? ((Date.now() - started) / 1000);
         statusEl.textContent = (lastReport.ok ? "Done" : "Failed") + " in " + Number(took).toFixed(2) + "s";
-        renderResult(lastReport);
         // There is now a run in the log, so exporting it can succeed.
         setCsvEnabled(true);
         if (!logEl.hidden) await showAllLogs();
       } catch (err) {
         statusEl.textContent = "Failed";
-        resultEl.innerHTML = `<div class="card error">${escapeHtml(err.message)}</div>`;
+        resultEl.insertAdjacentHTML("afterbegin", `<div class="card error">${escapeHtml(err.message)}</div>`);
       } finally {
         clearInterval(timer);
         setBusy(false);
@@ -421,7 +597,8 @@
       const res = await fetch("/api/logs");
       const data = await res.json();
       const logs = data.logs || [];
-      const header = ["When", "URL", "Lang", "Requested", "Method used", "Cache", "Error", "Result", "Time", "Cost"];
+      const header = ["When", "URL", "Lang", "Requested", "Method used", "Cache", "Error", "Result", "Time", "Cost",
+        ...timingLabels.map(([, label]) => label)];
       const rows = logs.map(entry => [
         entry.saved_at || "",
         entry.url || "",
@@ -432,7 +609,8 @@
         entry.error || "",
         entry.ok ? "ok" : "failed",
         entry.elapsed_s ?? "",
-        entry.cost_usd ?? ""
+        entry.cost_usd ?? "",
+        ...timingLabels.map(([key]) => (entry.timings || {})[key] ?? "")
       ]);
       const csv = [header, ...rows].map(row => row.map(csvCell).join(",")).join("\n");
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
