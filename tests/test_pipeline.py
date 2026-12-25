@@ -368,12 +368,14 @@ class TestSpeechlessVideos:
                 config=config,
             ).run(VIDEO_URL)
 
-    def test_a_too_short_transcript_is_rejected(self) -> None:
+    def test_a_one_word_transcript_is_accepted(self) -> None:
+        """A short video that says one word still has speech."""
         config = Config()
-        with pytest.raises(NoSpeechDetected):
-            pipeline(FakeSource(config, name="captions", text="Hello."), config=config).run(
-                VIDEO_URL
-            )
+        result = pipeline(
+            FakeSource(config, name="captions", text="Hi"),
+            config=config,
+        ).run(VIDEO_URL)
+        assert result.transcript.text == "Hi"
 
     def test_real_speech_with_occasional_music_tags_is_accepted(self) -> None:
         """A talk with an intro jingle is still a talk."""

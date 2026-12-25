@@ -351,7 +351,7 @@ class Config:
     #: a transcript is treated as speechless rather than summarised.
     min_speech_ratio: float = 0.35
     #: And below this many characters of real speech, likewise.
-    min_speech_chars: int = 120
+    min_speech_chars: int = 1
     #: Default output language when the caller does not pass one.
     default_language: str = "en"
     cache_dir: Path = PROJECT_ROOT / ".cache"
@@ -371,7 +371,7 @@ class Config:
             summary=SummaryConfig.from_env(),
             cache=CacheConfig.from_env(),
             min_speech_ratio=_env_float("MIN_SPEECH_RATIO", 0.35),
-            min_speech_chars=_env_int("MIN_SPEECH_CHARS", 120),
+            min_speech_chars=_env_int("MIN_SPEECH_CHARS", 1),
             default_language=_env_str("DEFAULT_OUTPUT_LANGUAGE", "en") or "en",
             cache_dir=Path(cache_dir) if cache_dir else PROJECT_ROOT / ".cache",
             work_dir=Path(work_dir) if work_dir else None,

@@ -85,6 +85,7 @@ class OpenRouterSummarizer(SummarizerBase):
         # quality choice and later ones exist for when it is rate-limited or
         # down. A failure here is reported, never silently downgraded.
         for model in cfg.models:
+            logger.info("Trying summary model %s", model)
             try:
                 payload, usage = self._request(model, target_language, user_message)
             except SummarizationFailed as exc:

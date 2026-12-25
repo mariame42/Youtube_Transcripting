@@ -7,6 +7,7 @@
   <style>
     :root { font-family: sans-serif; color: #1b1b1b; background: #fff; }
     body { max-width: 860px; margin: 24px auto; padding: 0 16px; background: #fff; }
+    body.logs-open { max-width: 1200px; }
     input, select, button { background: #fff; color: #1b1b1b; }
     h1 { font-size: 1.3rem; margin: 0 0 16px; }
     form, .card { border: 1px solid #ddd; padding: 12px; margin-bottom: 12px; }
@@ -15,15 +16,43 @@
     input[type="url"], select { width: 100%; box-sizing: border-box; }
     .row { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 12px; align-items: end; }
     @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
-    button { cursor: pointer; margin-top: 12px; }
+    /* One primary action per screen. The button that starts the work is filled;
+       everything else is outlined, so "what do I press" is answered by looking
+       rather than by reading. */
+    button { cursor: pointer; margin-top: 12px; border: 1px solid #767676; border-radius: 4px; }
+    button.primary { background: #1b1b1b; color: #fff; border-color: #1b1b1b; font-weight: 600; }
+    button:hover:not(:disabled) { border-color: #1b1b1b; }
+    button.primary:hover:not(:disabled) { background: #000; }
+    /* Disabled rather than hidden: a control that disappears makes people
+       wonder where it went, one that is greyed out explains itself. */
+    button:disabled { cursor: not-allowed; opacity: 0.45; }
+    button:focus-visible { outline: 2px solid #1b1b1b; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+    .actions button { margin-top: 0; }
+    /* The secondary actions are pushed away from the primary one so the two are
+       not mistaken for a row of equals. */
+    .actions .spacer { flex: 1 1 auto; }
+    .hint { font-size: 0.8rem; color: #555; margin: 6px 0 0; }
     .muted { color: #555; }
     .error { color: #a40000; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { border: 1px solid #ddd; padding: 6px; text-align: left; font-size: 0.9rem; }
+    .table-wrap { overflow-x: auto; max-width: 100%; }
+    table { width: max-content; min-width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; font-size: 0.85rem; vertical-align: top; }
+    td.nowrap, th.nowrap { white-space: nowrap; }
+    td.wrap { max-width: 280px; overflow-wrap: anywhere; }
     .seg { margin: 0 0 6px; }
     .ts { color: #555; margin-right: 8px; }
     [dir="rtl"] .ts { margin-right: 0; margin-left: 8px; }
     ul { padding-left: 18px; }
+    .samples { margin-top: 16px; }
+    .samples-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .samples h2 { font-size: 0.95rem; margin: 0; }
+    .samples-head button, #showSamples { margin-top: 0; }
+    .samples table { width: 100%; min-width: 0; }
+    .samples th, .samples td { font-size: 0.78rem; padding: 4px 6px; }
+    .samples a { color: #1b1b1b; }
+    .samples button.link { margin: 0; padding: 0; border: 0; background: none; color: #1b1b1b; text-decoration: underline; font-size: inherit; white-space: nowrap; }
+    .samples td.link { white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -51,8 +80,92 @@
       </div>
     </div>
 
-    <button type="submit" id="go">Process</button>
-    <button type="button" id="logBtn">Show all logs</button>
+    <div class="actions">
+      <button type="submit" id="go" class="primary">Get transcript &amp; summary</button>
+      <span class="spacer"></span>
+      <button type="button" id="logBtn" aria-expanded="false" aria-controls="log">Show past runs</button>
+      <button type="button" id="csvBtn" disabled title="Run a video first, then you can export the log">Download log as CSV</button>
+      <button type="button" id="showSamples" aria-expanded="true" aria-controls="samples" hidden>Show test samples</button>
+    </div>
+
+    <div class="samples" id="samples">
+      <div class="samples-head">
+        <h2>Test sample with result from (yousum)</h2>
+        <button type="button" id="hideSamples" aria-expanded="true" aria-controls="samples">Hide test samples</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sample</th>
+              <th>Link</th>
+              <th class="nowrap">Time</th>
+              <th class="nowrap">Processed</th>
+              <th class="nowrap">Languages</th>
+              <th>Error message</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Arabic as main + more than hour</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/N6fadxTRTBY">https://youtu.be/N6fadxTRTBY</button></td>
+              <td class="nowrap">4 sec</td>
+              <td class="nowrap">yes</td>
+              <td class="nowrap">arabic</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td>No Sound</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/q0mmJrkQYaU">https://youtu.be/q0mmJrkQYaU</button></td>
+              <td class="nowrap">6 sec</td>
+              <td class="nowrap">no</td>
+              <td class="nowrap">-</td>
+              <td class="wrap">No subtitles for this video. YouTube doesn’t provide subtitles for this video.</td>
+            </tr>
+            <tr>
+              <td>Birds sound</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/ocH1NEPn17E">https://youtu.be/ocH1NEPn17E</button></td>
+              <td class="nowrap">40–50 sec</td>
+              <td class="nowrap">no</td>
+              <td class="nowrap">-</td>
+              <td class="wrap">No subtitles for this video. YouTube doesn’t provide subtitles for this video. Next run was instant because of cache.</td>
+            </tr>
+            <tr>
+              <td>Music – subtitles as [music]</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/1F_WfPYqYQk">https://youtu.be/1F_WfPYqYQk</button></td>
+              <td class="nowrap">4 sec</td>
+              <td class="nowrap">yes</td>
+              <td class="nowrap">arabic</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td>Subtitles “Hi only”</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/jscJ8ep7WV4">https://youtu.be/jscJ8ep7WV4</button></td>
+              <td class="nowrap">4 sec</td>
+              <td class="nowrap">yes</td>
+              <td class="nowrap">arabic</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td>Full subtitles</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/X49Hoh5tR-0">https://youtu.be/X49Hoh5tR-0</button></td>
+              <td class="nowrap">20 sec</td>
+              <td class="nowrap">yes</td>
+              <td class="nowrap">english</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td>Without subtitles</td>
+              <td class="link"><button type="button" class="link" data-url="https://youtu.be/-nDBEFGPwgo">https://youtu.be/-nDBEFGPwgo</button></td>
+              <td class="nowrap">6 sec</td>
+              <td class="nowrap">no</td>
+              <td class="nowrap">-</td>
+              <td class="wrap">No subtitles for this video. YouTube doesn’t provide subtitles for this video.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </form>
 
   <p id="status" class="muted"></p>
@@ -112,11 +225,17 @@
     }
 
     function chosenMethod(report) {
+      if (report.method_used) return String(report.method_used).replace(/ \(from cache\)$/, "");
       const attempts = report.attempts || [];
       const win = attempts.find(a => a.outcome === "success");
-      if (win && methodLabels[win.source]) return methodLabels[win.source];
-      const t = report.transcript || {};
-      return t.provider || t.source || "-";
+      if (report.ok) {
+        let label = (win && methodLabels[win.source]) || ((report.transcript || {}).provider) || "Unknown method";
+        return label;
+      }
+      if (report.cache_hit) return "From cache: " + (report.error || "this run failed earlier");
+      const tried = attempts.filter(a => a.outcome !== "skipped").map(a => methodLabels[a.source] || a.source);
+      if (tried.length) return "None succeeded. Tried: " + tried.join(", ");
+      return report.error || "Failed";
     }
 
     function chosenModel(report) {
@@ -126,10 +245,8 @@
     }
 
     function chosenMethodFromLog(entry) {
-      const attempts = entry.attempts || [];
-      const win = attempts.find(a => a.outcome === "success");
-      if (win && methodLabels[win.source]) return methodLabels[win.source];
-      return entry.source || "-";
+      const label = entry.method_used || chosenMethod(entry);
+      return String(label).replace(/ \(from cache\)$/, "");
     }
 
     function renderLogs(logs) {
@@ -139,24 +256,27 @@
       }
       const rows = logs.slice().reverse().map(entry => `
         <tr>
-          <td>${escapeHtml(entry.saved_at || "")}</td>
-          <td>${escapeHtml(entry.url || "")}</td>
-          <td>${escapeHtml(entry.lang || "")}</td>
-          <td>${escapeHtml(methodLabels[entry.method] || entry.method || "")}</td>
-          <td>${escapeHtml(chosenMethodFromLog(entry))}</td>
-          <td>${escapeHtml(entry.error || "")}</td>
-          <td>${entry.ok ? "ok" : "failed"}</td>
-          <td>${Number(entry.elapsed_s || 0).toFixed(2)}s</td>
-          <td>${money(entry.cost_usd)}</td>
+          <td class="nowrap">${escapeHtml(entry.saved_at || "")}</td>
+          <td class="wrap">${escapeHtml(entry.url || "")}</td>
+          <td class="nowrap">${escapeHtml(entry.lang || "")}</td>
+          <td class="wrap">${escapeHtml(methodLabels[entry.method] || entry.method || "")}</td>
+          <td class="wrap">${escapeHtml(chosenMethodFromLog(entry))}</td>
+          <td class="nowrap">${entry.cache_hit ? "yes" : "no"}</td>
+          <td class="wrap">${escapeHtml(entry.error || "")}</td>
+          <td class="nowrap">${entry.ok ? "ok" : "failed"}</td>
+          <td class="nowrap">${Number(entry.elapsed_s || 0).toFixed(2)}s</td>
+          <td class="nowrap">${money(entry.cost_usd)}</td>
         </tr>`).join("");
       logEl.innerHTML = `
         <div class="card">
           <strong>All saved logs</strong>
           <p class="muted">Saved in logs/runs.json and kept after restarts.</p>
+          <div class="table-wrap">
           <table>
-            <thead><tr><th>When</th><th>URL</th><th>Lang</th><th>Requested</th><th>Method used</th><th>Error</th><th>Result</th><th>Time</th><th>Cost</th></tr></thead>
+            <thead><tr><th class="nowrap">When</th><th>URL</th><th class="nowrap">Lang</th><th>Requested</th><th>Method used</th><th class="nowrap">Cache</th><th>Error</th><th class="nowrap">Result</th><th class="nowrap">Time</th><th class="nowrap">Cost</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
+          </div>
         </div>`;
     }
 
@@ -165,7 +285,24 @@
       const data = await res.json();
       renderLogs(data.logs || []);
       logEl.hidden = false;
-      logBtn.textContent = "Hide logs";
+      document.body.classList.add("logs-open");
+      setLogsExpanded(true);
+    }
+
+    function shortAttempt(attempt) {
+      const code = attempt.error_code || "";
+      const detail = String(attempt.detail || "").toLowerCase();
+      if (attempt.outcome === "success") return "Worked";
+      if (code === "blocked_by_youtube" && attempt.outcome === "skipped") {
+        return "Skipped because YouTube blocked this computer";
+      }
+      if (code === "blocked_by_youtube") return "YouTube blocked this computer";
+      if (detail.includes("timed out") || detail.includes("timeout")) return "Timed out";
+      if (detail.includes("could not reach")) return "Could not connect";
+      if (detail.includes("unavailable") || detail.includes("206")) return "No transcript available";
+      if (code === "captions_unavailable" || detail.includes("no caption")) return "No captions found";
+      if (attempt.outcome === "skipped") return "Skipped";
+      return "Did not work";
     }
 
     function renderResult(report) {
@@ -174,9 +311,9 @@
       const transcriptDir = String((report.transcript || {}).language || "").startsWith("ar") ? "rtl" : "ltr";
       if (!report.ok) {
         const attempts = (report.attempts || []).map(a =>
-          `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(a.outcome)}${a.detail ? " — " + escapeHtml(a.detail) : ""}</li>`
+          `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(shortAttempt(a))}</li>`
         ).join("");
-        resultEl.innerHTML = `<div class="card error">${escapeHtml(report.error || "Failed")}${attempts ? `<ul>${attempts}</ul>` : ""}</div>`;
+        resultEl.innerHTML = `<div class="card error">Method used: <strong>${escapeHtml(chosenMethod(report))}</strong>${report.cache_hit ? "<br>This run used a saved result. The method above is the original source." : ""}<br>${escapeHtml(report.error || "Failed")}${attempts ? `<ul>${attempts}</ul>` : ""}</div>`;
         return;
       }
       const t = report.transcript || {};
@@ -205,7 +342,7 @@
         summaryHtml = `<div class="card error">Summary: ${escapeHtml(report.summary_error)}</div>`;
       }
       const attempts = (report.attempts || []).map(a =>
-        `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(a.outcome)}${a.detail ? " — " + escapeHtml(a.detail) : ""}</li>`
+        `<li>${escapeHtml(methodLabels[a.source] || a.source)}: ${escapeHtml(shortAttempt(a))}</li>`
       ).join("");
       resultEl.innerHTML = `
         <div class="card">
@@ -213,7 +350,7 @@
           · Cost: ${money(report.cost_usd)}<br>
           Method used: <strong>${escapeHtml(chosenMethod(report))}</strong><br>
           Summary model used: <strong>${escapeHtml(chosenModel(report))}</strong>
-          ${report.cache_hit ? "<br>Loaded from cache" : ""}
+          ${report.cache_hit ? "<br>This run loaded a saved transcript. The method above is the original source." : ""}
           ${attempts ? `<ul>${attempts}</ul>` : ""}
         </div>
         <div class="card" dir="${transcriptDir}">
@@ -227,12 +364,26 @@
       event.preventDefault();
       resultEl.innerHTML = "";
       logEl.hidden = true;
-      logBtn.textContent = "Show all logs";
+      document.body.classList.remove("logs-open");
+      setLogsExpanded(false);
+      // A long run with a live-looking button invites a second click, which
+      // would start a second run. Disabling it says "received, working".
+      setBusy(true);
       const started = Date.now();
-      statusEl.textContent = "Processing... 0.0s";
-      timer = setInterval(() => {
-        statusEl.textContent = "Processing... " + ((Date.now() - started) / 1000).toFixed(1) + "s";
-      }, 200);
+      let step = "Starting";
+      const showProgress = () => {
+        statusEl.textContent = step + " · " + ((Date.now() - started) / 1000).toFixed(1) + "s";
+      };
+      showProgress();
+      timer = setInterval(async () => {
+        try {
+          const progress = await fetch("/api/progress").then(r => r.json());
+          if (progress.step) step = progress.step;
+        } catch (_err) {
+          // Keep the last known step if a poll fails.
+        }
+        showProgress();
+      }, 250);
 
       try {
         const res = await fetch("/api/run", {
@@ -249,23 +400,109 @@
         const took = lastReport.elapsed_s ?? ((Date.now() - started) / 1000);
         statusEl.textContent = (lastReport.ok ? "Done" : "Failed") + " in " + Number(took).toFixed(2) + "s";
         renderResult(lastReport);
+        // There is now a run in the log, so exporting it can succeed.
+        setCsvEnabled(true);
         if (!logEl.hidden) await showAllLogs();
       } catch (err) {
         statusEl.textContent = "Failed";
         resultEl.innerHTML = `<div class="card error">${escapeHtml(err.message)}</div>`;
       } finally {
         clearInterval(timer);
+        setBusy(false);
       }
     });
+
+    function csvCell(value) {
+      const text = String(value ?? "");
+      return `"${text.replace(/"/g, '""')}"`;
+    }
+
+    async function exportCsv() {
+      const res = await fetch("/api/logs");
+      const data = await res.json();
+      const logs = data.logs || [];
+      const header = ["When", "URL", "Lang", "Requested", "Method used", "Cache", "Error", "Result", "Time", "Cost"];
+      const rows = logs.map(entry => [
+        entry.saved_at || "",
+        entry.url || "",
+        entry.lang || "",
+        methodLabels[entry.method] || entry.method || "",
+        chosenMethodFromLog(entry),
+        entry.cache_hit ? "yes" : "no",
+        entry.error || "",
+        entry.ok ? "ok" : "failed",
+        entry.elapsed_s ?? "",
+        entry.cost_usd ?? ""
+      ]);
+      const csv = [header, ...rows].map(row => row.map(csvCell).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "runs.csv";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+
+    const goBtn = document.getElementById("go");
+    const csvBtn = document.getElementById("csvBtn");
+
+    /* A toggle has to say what the next click does, not what is on screen now,
+       and tell a screen reader the same thing the label tells everyone else. */
+    function setLogsExpanded(open) {
+      logBtn.textContent = open ? "Hide past runs" : "Show past runs";
+      logBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    function setBusy(busy) {
+      goBtn.disabled = busy;
+      goBtn.textContent = busy ? "Working…" : "Get transcript & summary";
+    }
+
+    function setCsvEnabled(enabled) {
+      csvBtn.disabled = !enabled;
+      csvBtn.title = enabled
+        ? "Download every past run as a spreadsheet"
+        : "Run a video first, then you can export the log";
+    }
 
     logBtn.addEventListener("click", async () => {
       if (!logEl.hidden) {
         logEl.hidden = true;
-        logBtn.textContent = "Show all logs";
+        document.body.classList.remove("logs-open");
+        setLogsExpanded(false);
         return;
       }
       await showAllLogs();
     });
+
+    csvBtn.addEventListener("click", exportCsv);
+
+    // Past runs survive a reload, so the export button reflects what is on the
+    // server rather than only what this page session happened to produce.
+    fetch("/api/logs")
+      .then(r => r.json())
+      .then(data => setCsvEnabled((data.logs || []).length > 0))
+      .catch(() => {});
+
+    document.querySelectorAll(".samples button.link").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("url").value = btn.dataset.url;
+        document.getElementById("url").focus();
+      });
+    });
+
+    const samplesEl = document.getElementById("samples");
+    const showSamplesBtn = document.getElementById("showSamples");
+    function setSamplesVisible(visible) {
+      samplesEl.hidden = !visible;
+      showSamplesBtn.hidden = visible;
+      showSamplesBtn.setAttribute("aria-expanded", visible ? "true" : "false");
+      document.getElementById("hideSamples").setAttribute("aria-expanded", visible ? "true" : "false");
+      localStorage.setItem("showSamples", visible ? "1" : "0");
+    }
+    document.getElementById("hideSamples").addEventListener("click", () => setSamplesVisible(false));
+    showSamplesBtn.addEventListener("click", () => setSamplesVisible(true));
+    setSamplesVisible(localStorage.getItem("showSamples") !== "0");
 
     loadOptions();
   </script>

@@ -198,6 +198,7 @@ class TranscriptPipeline:
                 return result
 
         started = time.monotonic()
+        logger.info("Summarising with %s", model)
         try:
             result.summary = summarizer.summarize(
                 result.transcript.segments,
@@ -312,6 +313,7 @@ class TranscriptPipeline:
             )
 
         started = time.monotonic()
+        logger.info("Trying %s", source.name)
         try:
             transcript = source.fetch(metadata, language)
         except FatalVideoError as exc:
@@ -423,7 +425,8 @@ class TranscriptPipeline:
         speech = strip_non_speech(text)
         ratio = speech_ratio(text)
 
-        if len(speech) < self.config.min_speech_chars or ratio < self.config.min_speech_ratio:
+        has_letters = any(ch.isalpha() for ch in speech)
+        if not has_letters or ratio < self.config.min_speech_ratio:
             raise NoSpeechDetected(
                 f"This video contains no usable speech: only {len(speech)} characters "
                 f"of speech remain after filtering non-speech audio markers "

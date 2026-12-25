@@ -47,7 +47,7 @@ from .errors import (
     PipelineError,
     YouTubeBlocked,
 )
-from .models import Summary, TranscriptResult
+from .models import AttemptOutcome, SourceAttempt, Summary, TranscriptResult
 from .store import TranscriptFileError, result_from_dict, summary_from_dict
 
 logger = logging.getLogger(__name__)
@@ -188,6 +188,18 @@ class Cache:
         if failure:
             error = FatalVideoError(failure.get("message") or "The video cannot be transcribed")
             error.code = failure.get("code", "fatal")  # type: ignore[attr-defined]
+            error.cache_hit = True  # type: ignore[attr-defined]
+            error.attempts = [
+                SourceAttempt(
+                    source=raw.get("source", "unknown"),
+                    outcome=AttemptOutcome(raw.get("outcome", "failed")),
+                    elapsed_s=float(raw.get("elapsed_s", 0.0) or 0.0),
+                    cost_usd=0.0,
+                    error_code=raw.get("error_code"),
+                    detail=raw.get("detail"),
+                )
+                for raw in failure.get("attempts") or []
+            ]
             logger.info("Cache hit (%s) for %s", error.code, video_id)
             raise error
 
@@ -226,6 +238,10 @@ class Cache:
                 "failure": {
                     "code": getattr(exc, "code", "fatal"),
                     "message": str(exc),
+                    "attempts": [
+                        a.as_dict() if hasattr(a, "as_dict") else a
+                        for a in getattr(exc, "attempts", [])
+                    ],
                 }
             },
         )

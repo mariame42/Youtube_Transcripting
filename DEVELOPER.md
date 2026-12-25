@@ -230,7 +230,7 @@ the full list is below. **All have working defaults.**
 |---|---|---|
 | `DEFAULT_OUTPUT_LANGUAGE` | `en` | |
 | `MIN_SPEECH_RATIO` | `0.35` | Below this, after stripping `[Music]`, a transcript is speechless |
-| `MIN_SPEECH_CHARS` | `120` | |
+| `MIN_SPEECH_CHARS` | `1` | |
 | `WORK_DIR` | — | Keep downloaded audio instead of a temp dir (debugging; fills disks) |
 | `NO_COLOR` / `FORCE_COLOR` | — | Standard conventions, honoured by the CLI |
 
