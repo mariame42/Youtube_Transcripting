@@ -44,6 +44,7 @@ METHOD_LABELS = {
     "youtube_captions": "YouTube captions via youtube-transcript-api",
     "ytdlp_captions": "YouTube captions via yt-dlp",
     "supadata": "Supadata transcript API",
+    "transcriptyt": "TranscriptYT transcript API",
     "speech_recognition": "Speech recognition (audio to text)",
     "elevenlabs": "Speech recognition with ElevenLabs Scribe",
     "local_whisper": "Speech recognition with local Whisper",

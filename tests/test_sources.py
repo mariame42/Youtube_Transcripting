@@ -23,6 +23,7 @@ from youtube_summarizer.errors import (
     VideoRemoved,
 )
 from youtube_summarizer.sources.supadata import SupadataSource
+from youtube_summarizer.sources.transcriptyt import TranscriptYTSource
 from youtube_summarizer.sources.youtube_captions import YouTubeCaptionsSource
 
 VIDEO_ID = "dQw4w9WgXcQ"
@@ -175,6 +176,26 @@ class TestSupadataPayloadParsing:
         assert SupadataSource._to_segments([]) == []
 
 
+class TestTranscriptYTPayloadParsing:
+    def test_timings_stay_in_seconds(self) -> None:
+        segments = TranscriptYTSource._to_segments(
+            [
+                {"text": "hello", "start": 0.24, "duration": 3.84},
+                {"text": "world", "start": 90.0, "end": 92.5},
+            ]
+        )
+        assert segments[0].start == pytest.approx(0.24)
+        assert segments[0].duration == pytest.approx(3.84)
+        assert segments[1].duration == pytest.approx(2.5)
+        assert segments[1].timestamp == "1:30"
+
+    def test_blank_chunks_are_dropped(self) -> None:
+        segments = TranscriptYTSource._to_segments(
+            [{"text": "  ", "start": 0}, {"text": "real", "start": 1, "duration": 1}]
+        )
+        assert [s.text for s in segments] == ["real"]
+
+
 class TestSourceAvailability:
     def test_supadata_is_unavailable_without_a_key(self) -> None:
         config = Config()
@@ -198,6 +219,18 @@ class TestSourceAvailability:
 
     def test_captions_tier_needs_no_credentials(self) -> None:
         assert YouTubeCaptionsSource(Config()).available
+
+    def test_transcriptyt_is_unavailable_without_a_key(self) -> None:
+        config = Config()
+        config.transcriptyt.api_key = None
+        source = TranscriptYTSource(config)
+        assert not source.available
+        assert "TRANSCRIPTYT_API_KEY" in source.unavailable_reason
+
+    def test_transcriptyt_is_available_with_a_key(self) -> None:
+        config = Config()
+        config.transcriptyt.api_key = "test-key"
+        assert TranscriptYTSource(config).available
 
 
 class TestSpeechlessIsFatalNotRecoverable:

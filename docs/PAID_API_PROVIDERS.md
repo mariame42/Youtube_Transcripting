@@ -40,6 +40,26 @@ are the services a production deployment would buy.
 - **Replaceable:** yes. The tier-2 interface accepts any provider that returns
   timestamped captions; switching is a new module plus a registry entry.
 
+### TranscriptYT — second hosted transcript API
+
+- **Price:** credit-metered. 100 free transcripts once, no card. Micro $3/mo
+  (1,000); Starter $9/mo (4,000); Growth $29/mo (20,000); Scale $79/mo
+  (60,000); Business $249/mo (300,000). One-time packs start at $5 for 1,000
+  and last 6 months. A caption transcript costs 1 credit. AI transcription,
+  used only when captions are missing, costs 1 credit per started minute.
+  Failed requests are free.
+- **Effective cost:** $0.003 per video on Micro, $0.00225 on Starter,
+  $0.00083 on Business.
+- **Limitations:** the free plan reads captions only, apart from one free
+  10-minute AI transcription. `TRANSCRIPTYT_MODE=captions` (the default) never
+  uses their speech recognition, so a video with no captions falls through to
+  tier 3.
+- **Why it is here:** same job as Supadata, at about half the Pro-plan price
+  of a caption transcript. The pipeline tries Supadata first, then TranscriptYT,
+  so one provider being down or out of credits does not skip straight to
+  speech recognition.
+- **Key:** `TRANSCRIPTYT_API_KEY` in `.env`. https://transcript-yt.com/api
+
 ### Groq — speech recognition, English
 
 - **Price:** `whisper-large-v3-turbo` $0.04/audio-hour;
@@ -93,6 +113,7 @@ are the services a production deployment would buy.
 | Line | Basis | $/month |
 |---|---|---|
 | Supadata | 12,750 native transcripts; Mega plan covers 30,000 credits | 47 |
+| TranscriptYT, if used instead of Supadata | 12,750 caption transcripts; Growth covers 20,000 | 29 |
 | Groq (English ASR) | 375 audio-hours × $0.04 | 15 |
 | ElevenLabs Scribe (Arabic ASR) | 375 audio-hours × $0.20 | 75 |
 | OpenRouter (summaries) | 15,000 × ~$0.0017 | 26 |

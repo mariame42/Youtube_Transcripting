@@ -184,8 +184,8 @@ class YouTubeBlocked(PipelineError):
 
     REMEDIES = (
         "Fixes, cheapest first:\n"
-        "  1. Set SUPADATA_API_KEY (free tier) so tier 2 can fetch captions "
-        "through a provider that is not blocked.\n"
+        "  1. Set SUPADATA_API_KEY or TRANSCRIPTYT_API_KEY so a hosted "
+        "provider can fetch captions when this computer is blocked.\n"
         "  2. Change egress IP -- a phone hotspot is enough to confirm the "
         "block is IP-level.\n"
         "  3. Set WEBSHARE_PROXY_USERNAME/PASSWORD (residential) to restore "

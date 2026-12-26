@@ -18,6 +18,11 @@ Sources
   A native (existing-caption) transcript costs 1 credit; a generated
   (ASR) transcript costs 2 credits per minute of audio.
   https://supadata.ai/pricing
+* TranscriptYT: credit-metered. 100 free transcripts once; Micro $3/mo for
+  1,000; Starter $9/mo for 4,000; Growth $29/mo for 20,000; Scale $79/mo for
+  60,000; Business $249/mo for 300,000. One credit is one caption transcript.
+  AI transcription, when captions are missing, costs 1 credit per started
+  minute. Failed requests are free. https://transcript-yt.com/api
 * YouTube caption tracks and local ``faster-whisper`` have no per-call price;
   local inference is charged in wall-clock compute, not API spend.
 """
@@ -50,6 +55,17 @@ SUPADATA_USD_PER_CREDIT: dict[str, float] = {
 
 SUPADATA_CREDITS_NATIVE = 1
 SUPADATA_CREDITS_GENERATED_PER_MINUTE = 2
+
+#: Effective USD per TranscriptYT credit. Default to Micro, the cheapest
+#: monthly plan. Free credits are priced at 0 because they cost nothing.
+TRANSCRIPTYT_USD_PER_CREDIT: dict[str, float] = {
+    "free": 0.0,
+    "micro": 3.0 / 1000,
+    "starter": 9.0 / 4000,
+    "growth": 29.0 / 20000,
+    "scale": 79.0 / 60000,
+    "business": 249.0 / 300000,
+}
 
 
 def asr_cost_usd(backend_id: str, audio_seconds: float) -> float:
@@ -85,3 +101,9 @@ def supadata_cost_usd(
     else:
         credits = float(SUPADATA_CREDITS_NATIVE)
     return credits * per_credit
+
+
+def transcriptyt_cost_usd(credits: float, *, plan: str = "micro") -> float:
+    """Estimated spend for one TranscriptYT call that charged ``credits``."""
+    per_credit = TRANSCRIPTYT_USD_PER_CREDIT.get(plan, TRANSCRIPTYT_USD_PER_CREDIT["micro"])
+    return max(credits, 0.0) * per_credit

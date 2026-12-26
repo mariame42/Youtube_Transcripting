@@ -173,6 +173,12 @@ the full list is below. **All have working defaults.**
 | `SUPADATA_POLL_INTERVAL_S` | `1.0` | Videos over ~20 min return an async job |
 | `SUPADATA_POLL_TIMEOUT_S` | `300` | |
 | `SUPADATA_REQUEST_TIMEOUT_S` | `30` | |
+| `TRANSCRIPTYT_API_KEY` | — | Second hosted transcript API, tried after Supadata |
+| `TRANSCRIPTYT_MODE` | `captions` | `captions` (1 credit) / `auto` (AI transcription if no captions, 1 credit per started minute) |
+| `TRANSCRIPTYT_PLAN` | `micro` | Which published plan to price runs against |
+| `TRANSCRIPTYT_BASE_URL` | `https://transcript-yt.com` | |
+| `TRANSCRIPTYT_REQUEST_TIMEOUT_S` | `60` | |
+| `ENABLE_TRANSCRIPTYT` | `true` | |
 
 ### Tier 3 — speech recognition
 

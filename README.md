@@ -61,6 +61,9 @@ Open the website with `make ui`, then go to http://127.0.0.1:8765. The website f
          v  blocked or absent
      2   Third-party API (Supadata)   ~3s     $0.006
          |  reaches YouTube for us
+         v  blocked, out of credits, or no captions
+     2b  TranscriptYT                 ~3s     $0.003
+         |  second hosted caption API
          v  no captions exist
      3   Speech recognition           minutes $0.04-0.20/hr
             download -> 16kHz mono -> chunk -> ASR -> stitch
@@ -135,7 +138,8 @@ nothing in quality.
 |---|------|---------|--------------|---------------|------------|
 | 1 | YouTube captions | ~2 s | $0 | Free and instant when it works | No captions, or our IP is bot-gated |
 | 1b | Same captions via yt-dlp | ~2 s | $0 | Supports cookies, proxies and client selection, which tier 1's library does not | Same, but fails independently |
-| 2 | Third-party transcript API | ~3 s | ~$0.006 | Reaches captions from a server IP, which tiers 1 and 1b cannot | No caption track exists at all |
+| 2 | Third-party transcript API (Supadata) | ~3 s | ~$0.006 | Reaches captions from a server IP, which tiers 1 and 1b cannot | No caption track exists at all |
+| 2b | TranscriptYT | ~3 s | ~$0.003 | Same job as Supadata, tried if Supadata fails | No caption track exists at all |
 | 3 | Speech recognition | minutes | $0.04-0.20 / audio-hour | The only tier that works with no captions anywhere | Audio cannot be downloaded |
 
 **Why tier 2 is not redundant.** Tier 1 fails for an infrastructure reason, not

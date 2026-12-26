@@ -10,6 +10,7 @@ Tier   Source                     Latency   Cost per video    Fails when
 1      YouTube caption track      ~1-3 s    $0                No captions, or our
                                                               IP is bot-gated
 2      Third-party transcript API ~2-30 s   ~$0.006           No captions exist
+2b     TranscriptYT                  ~2-30 s   ~$0.003           No captions exist
 3      Speech recognition         minutes   $0.04-0.20/hour   Audio unreachable
 =====  =========================  ========  ================  =====================
 """
@@ -20,6 +21,7 @@ from ..config import Config
 from .base import TranscriptSourceBase
 from .speech_recognition import SpeechRecognitionSource
 from .supadata import SupadataSource
+from .transcriptyt import TranscriptYTSource
 from .youtube_captions import YouTubeCaptionsSource
 from .ytdlp_captions import YtDlpCaptionsSource
 
@@ -28,6 +30,7 @@ DEFAULT_CHAIN: list[type[TranscriptSourceBase]] = [
     YouTubeCaptionsSource,
     YtDlpCaptionsSource,
     SupadataSource,
+    TranscriptYTSource,
     SpeechRecognitionSource,
 ]
 
@@ -47,6 +50,7 @@ __all__ = [
     "YouTubeCaptionsSource",
     "YtDlpCaptionsSource",
     "SupadataSource",
+    "TranscriptYTSource",
     "SpeechRecognitionSource",
     "DEFAULT_CHAIN",
     "build_chain",

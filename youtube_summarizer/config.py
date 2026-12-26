@@ -126,6 +126,38 @@ class SupadataConfig:
 
 
 @dataclass
+class TranscriptYTConfig:
+    """A second hosted transcript API. Same job as Supadata, cheaper per video."""
+
+    enabled: bool = True
+    api_key: str | None = None
+    base_url: str = "https://transcript-yt.com"
+    #: ``captions`` never runs their speech recognition, so a video with no
+    #: captions fails here and tier 3 handles it. ``auto`` lets them transcribe
+    #: the audio, billed per started minute.
+    mode: str = "captions"
+    request_timeout_s: float = 60.0
+    #: Which published plan to price runs against; see pricing.py.
+    plan: str = "micro"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
+
+    @classmethod
+    def from_env(cls) -> TranscriptYTConfig:
+        return cls(
+            enabled=_env_bool("ENABLE_TRANSCRIPTYT", True),
+            api_key=_env_str("TRANSCRIPTYT_API_KEY"),
+            base_url=_env_str("TRANSCRIPTYT_BASE_URL", "https://transcript-yt.com")
+            or "https://transcript-yt.com",
+            mode=_env_str("TRANSCRIPTYT_MODE", "captions") or "captions",
+            request_timeout_s=_env_float("TRANSCRIPTYT_REQUEST_TIMEOUT_S", 60.0),
+            plan=_env_str("TRANSCRIPTYT_PLAN", "micro") or "micro",
+        )
+
+
+@dataclass
 class AudioConfig:
     """Audio acquisition and chunking for the speech recognition tier."""
 
@@ -349,6 +381,7 @@ class Config:
 
     captions: CaptionsConfig = field(default_factory=CaptionsConfig)
     supadata: SupadataConfig = field(default_factory=SupadataConfig)
+    transcriptyt: TranscriptYTConfig = field(default_factory=TranscriptYTConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
     summary: SummaryConfig = field(default_factory=SummaryConfig)
@@ -373,6 +406,7 @@ class Config:
         return cls(
             captions=CaptionsConfig.from_env(),
             supadata=SupadataConfig.from_env(),
+            transcriptyt=TranscriptYTConfig.from_env(),
             audio=AudioConfig.from_env(),
             asr=ASRConfig.from_env(),
             summary=SummaryConfig.from_env(),
@@ -396,6 +430,11 @@ class Config:
                 "enabled": self.supadata.enabled,
                 "configured": self.supadata.configured,
                 "mode": self.supadata.mode,
+            },
+            "transcriptyt": {
+                "enabled": self.transcriptyt.enabled,
+                "configured": self.transcriptyt.configured,
+                "mode": self.transcriptyt.mode,
             },
             "speech_recognition": {
                 "enabled": self.asr.enabled,
@@ -422,6 +461,7 @@ __all__ = [
     "Config",
     "CaptionsConfig",
     "SupadataConfig",
+    "TranscriptYTConfig",
     "AudioConfig",
     "ASRConfig",
     "SummaryConfig",

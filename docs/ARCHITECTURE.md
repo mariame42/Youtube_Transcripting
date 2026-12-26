@@ -141,6 +141,7 @@ authentication as out of bounds.
 | Provider | Price | Free tier | Hard limits | Verdict |
 |---|---|---|---|---|
 | **Supadata** (transcripts) | 1 credit native; 2/audio-min generated. Mega $47/mo ≈ $0.0016/credit | 100 credits/mo | Videos >~20 min return an async job to poll; cost is plan-stepped, not linear | **Buy** — primary path; reaches captions from server IPs, the one thing we cannot do ourselves |
+| **TranscriptYT** (transcripts) | 1 credit per caption transcript. Micro $3/mo = $0.003; Growth $29/mo for 20,000 | 100 transcripts once | Free plan is captions only, apart from one 10-minute AI preview | **Buy as backup** — same job as Supadata, cheaper on the entry plan; tried after Supadata |
 | **Groq** (ASR) | $0.04/hr turbo, $0.111/hr large-v3 | Yes, rate-limited | 25 MB upload free tier / 100 MB dev; 10 s minimum billed | **Buy** — English tier 3 |
 | **ElevenLabs Scribe** | $0.20/hr batch | Limited | Silence is billed; word-level timings need re-segmentation | **Buy** — Arabic tier 3 |
 | **OpenAI `whisper-1`** | $0.36/hr | No | — | **Reject** — 9× Groq for the same model |
